@@ -1,5 +1,30 @@
 # 实施进度
 
+## 2027-01-01 · v1.6.4 根治后台首刷骨架屏死循环、Rolldown 循环依赖白屏、全站 1:1 骨架屏重做与 2C4G 低内存优化（分支 `fix/v1.6.4-admin-refresh-skeleton-and-2c4g`，Schema `v15`）
+
+基于 `main`（`0067b0e5fba50ce22e7d554e4ade39ffef961348`，`v1.6.3` 发布后更新日志同步提交），`VERSION=1.6.4`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 `go.mod`/`pnpm-lock.yaml` 依赖，保留 `v1.6.0–v1.6.3 → v1.6.4` 无损升级与回滚兼容性）。
+
+- **问题根因与修复摘要**：
+  - **后台首刷永久卡死骨架屏（P0，`8a64452`）**：`AdminBrandBridge`（`apps/admin/src/main.tsx`）监听 `lk-admin-brand-updated` 并无条件 `setBootstrapMeta(detail)`，`useEffect` 又调用 `syncAdminBootstrapBrand(resolvedMeta)` 重新派发同名事件，形成每秒上万次的自激死循环（实测触发 `11,590` 次，`pendingLanes=12582912`，`callbackNode` 非空）。`v1.6.3` 引入路由级 `React.lazy` + `<Suspense>` 后，`DefaultLane` 死循环饿死 `RetryLane` 导致首刷永久卡死在「正在加载页面模块…」。现已新增 `isSameBrandBootstrapMeta` / `isSameBrandMeta` 结构等价短路、`syncAdminBootstrapBrand(..., { emitEvent?: boolean })` 选项与标量 `useMemo` 稳定引用；同时补齐 `lazyWithRetry`（26 路由）+ `vite:preloadError` 一次性自动重载、`staffClient` 超时保护（常规 20s / bootstrap 12s）、`staffAuth.bootstrapError` 可恢复面板与 `OverviewPage` KPI `fmtInt` 空值兜底。
+  - **额外发现并根治的 Rolldown 分包循环依赖白屏（`c14190e`）**：TDD 回归抓出 Dashboard `vendor-charts` 反向导入业务分片 `AnalyticsInsightBoard`（`createSelector`）导致 `/w/<slug>/analytics` 抛 `TypeError: c is not a function` 白屏，以及 Admin `vendor-tanstack <-> AdminShell`、`vendor-qr -> DashboardShell` 依赖环。已补齐 `recharts` 传递依赖与 `use-sync-external-store` 归组并移出 `QrCodeSvg.tsx`，双端构建产物均达成 `0 VENDOR_TO_APP`、`0 CYCLES`。
+  - **全站 1:1 真实结构骨架屏重做（`7148bbd` + `e6e403d`）**：彻底移除旧版假 7:5 双卡片 `.lk-ps-settings-split`；新增导出 `SplitSectionSkeleton`、`BrandAssetsGridSkeleton`（并支持 `showHeader` 复用于 `BrandAssetUploader.tsx`）、`AsideHeadingSkeleton`；`PageSkeleton` 支持 `pathname` 精确侧栏高亮（Admin 5 组 18 项 / Dashboard 3 组 14 项）、后台设置精确 `6/4/6` 子页签与分组名、Dashboard `4/2/0` 子页签，以及全部设置专页变体（`admin-settings-general|templates|plans|promos|upgrade|legal|captcha`、`admin-flags`）；清理 10+ 处 `.adm-split-aside` 窄栏误用的 `DetailPanelSkeleton`。
+  - **2C4G 低内存安全默认值与 Caddy 缓存防陈旧分片（`8a4f286`）**：为 `docker-compose.base.yml` 全部 11 个容器补齐可覆盖 `mem_limit`、Postgres 低内存参数、Redis `--maxmemory 128mb`（保留 `noeviction`）、MinIO/Go 服务 `GOMEMLIMIT`；实测发现并修复 ClickHouse 24.12 在 `background_pool_size=4` 下的 `MergeTreeSettingsImpl::sanityCheck` 启动拒启问题（内联写入 `linketic-lowmem.xml` 动态收敛 `merge_tree` 三项阈值并关闭 6 张高内存诊断表）；`Caddyfile.internal.tmpl`/`Caddyfile.tls.tmpl` 新增 SPA `Cache-Control: no-cache, must-revalidate`、`/assets/*` 不可变长缓存及缺失分片 `404`（`no-store`）。
+  - **版本、手册、CI 与权利清单同步（`22faa87`）**：同步 `VERSION`、`version.go`、`product/changelog/candidate.json`、`.github/workflows/ci.yml`（接入 `test_v164_2c4g_and_gateway_cache.mjs`）、`README.md`、`THIRD-PARTY-NOTICES.md`、21 份 `docs/operator/*.md`（含 2C4G 参数说明）与 `compliance/inventory.json` 唯一变更项哈希（`docker-compose.base.yml`）。
+- **独立 QA 验收结果（`qa-v164`，镜像 `linketic/linketic:1.6.4-qa` ID `2ebc45b1b4bf`，HEAD `22faa87`，裁决：`VERDICT: GO`，P0/P1/P2: 0，P3: 1）**：
+  - **真实 Docker 内存基准（9 常驻容器，Healthy 后静置 15s）**：
+    - `v1.6.3`（旧编排无硬限）：合计 **376.09 MiB**（其中 `clickhouse` 217.70 MiB / CPU 37.31%）；
+    - `v1.6.4-qa`（新 2C4G 编排，硬上限合计 **3,136 MiB / 3.06 GiB**）：合计 **284.94 MiB**（其中 `clickhouse` 128.40 MiB / CPU 7.73%，**-41.0%**），总内存直降 **-91.15 MiB (-24.2%)**；ClickHouse 建表读写、PG Schema `15`、Redis `maxmemory=128mb` + `noeviction`、MinIO 私有桶全部正常。
+  - **Caddy 响应头实测**：6/6 PASS（`no-cache, must-revalidate`、`public, max-age=31536000, immutable`、缺失 `/assets/*` 返回 `404` + `no-store`）。
+  - **Chromium 真实全栈零 mock 验收**：Admin 10 路由首访+刷新+4 次硬刷新+`/settings/general` 连续 3 次快速 F5 共 13 次全绿秒开（`pendingLanes=0`、`callbackNode=null`、零报错）；Dashboard 4 路由（含 `/analytics` 真实加载 `vendor-charts`）全绿。
+  - **7 组截图人工复核**：`Admin /settings/general`（桌面浅/深 + 移动浅）、`/settings/mail`、`/settings/upgrade`、`Dashboard /account/profile`、`/w/<slug>/settings` 骨架与真实页 1:1 严格对齐；仅 1 项 P3（`/settings/upgrade` 首卡副标题 `Commit 22faa87 · 2027-01-01...` 轻度省略号截断）。
+  - **三路线保数据升级与回滚实战演练**：`bt` / `linux` / `1panel` 均完成 `1.6.3 → 1.6.4 → verify-backup → rollback 1.6.3` 且哨兵数据 `1/1` 完好（`1panel` 仅 `gateway` 接入外部 `1panel-network`）；零 `lk-qa-v164*` 残留，4 个 `openforum-*` 持续健康。
+- **本地全量验证汇总**：
+  - `node tests/e2e/v164-admin-refresh-and-skeletons.mjs`：修复前 `0/5 PASS`（Admin 40/40 卡死）→ 修复后 **`5/5 PASS`**；
+  - `node tests/e2e/v162-onetap-auth.mjs`：**PASS**；
+  - `pnpm run typecheck`（5 TS 包 + 全部 Go 包）：**PASS**；`pnpm run lint`：**PASS**；三端构建（`admin`/`dashboard`/`web`）：**PASS**；
+  - `node --test`：`test_v164_2c4g_and_gateway_cache` **5/5**、`test_v163_ops_and_domain_independence` **16/16**、`test_docker_ctl_02_03_04` **16/16**、`test_changelog` **8/8**、`test_operator_manual_01` **4/4**、`test_operator_manual_b3_sync` **6/6**、`test_docker_release_gate` **5/5**、`test_html_hygiene` **4/4**、`test_frontend_lint` **8/8**；`rights-inventory.py` / `build-operator-manual.mjs` / `validate-changelog.mjs --check-html` / `go test ./internal/platform/version/...`（2/2）全部 **PASS**。
+- **未验证范围**：真实生产服务器、宝塔/1Panel Web 面板可视化界面、真实高并发压测、真实 Google FedCM 线上弹窗、真实 PID 1 systemd 虚拟机、真实扣款与真实外发邮件未执行；Windows 宿主机未跑 Go `-race`（由 Linux CI 覆盖）；QA 自动化登录期间仅在隔离 QA 库临时将 `captcha_settings.active_provider` 切为官方支持的 `none`。
+
 ## 2027-01-01 · v1.6.3 全局两轮深度审查、彻底解除域名绑定、升级兼容修复与无豁免全链路验证（分支 `fix/v1.6.3-global-audit-and-domain-independence`，Schema `v15`）
 
 基于 `main`（`9a7be342850b3bc84609afc0fcdca913334f7dc9`，`v1.6.2` 发布后更新日志同步提交），`VERSION=1.6.3`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，保留 `v1.6.0 → v1.6.3` 无损升级与回退兼容性；零新增 `go.mod`/`pnpm-lock.yaml` 依赖变更）。
