@@ -74,6 +74,7 @@ type TopupCreditInput struct {
 	Currency    string `json:"currency"`
 	AmountMinor int64  `json:"amount_minor"`
 	Method      string `json:"method"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 var validCreditKinds = map[string]bool{
@@ -321,20 +322,42 @@ func (s *Service) HandleTopupCredit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 定位用户个人空间以挂载充值账单
+	// 定位目标工作空间：若指定 workspace_id 则校验调用者为活跃成员，缺省回退个人空间
 	var wsID uuid.UUID
 	var wsSlug string
-	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT id, slug FROM workspaces WHERE personal_for = $1 AND state <> 'closed' LIMIT 1
-	`, p.UserID).Scan(&wsID, &wsSlug); err != nil {
-		if err2 := s.Pool.QueryRow(r.Context(), `
-			SELECT w.id, w.slug
-			FROM members m JOIN workspaces w ON w.id = m.workspace_id
-			WHERE m.user_id = $1 AND m.role = 'owner' AND w.state <> 'closed'
-			ORDER BY w.created_at ASC LIMIT 1
-		`, p.UserID).Scan(&wsID, &wsSlug); err2 != nil {
-			httpapi.WriteConflict(w, r, "no_workspace", "暂无可用工作空间", "请先创建个人或团队工作空间后再发起余额充值。")
+	if rawWSID := strings.TrimSpace(input.WorkspaceID); rawWSID != "" {
+		targetWSID, parseErr := uuid.Parse(rawWSID)
+		if parseErr != nil {
+			httpapi.WriteBadRequest(w, r, "工作空间标识（workspace_id）格式无效。", map[string]string{"workspace_id": "格式无效"})
 			return
+		}
+		if err := s.Pool.QueryRow(r.Context(), `
+			SELECT w.id, w.slug
+			FROM members m
+			JOIN workspaces w ON w.id = m.workspace_id
+			WHERE m.workspace_id = $1 AND m.user_id = $2 AND w.region = $3 AND w.state <> 'closed'
+			LIMIT 1
+		`, targetWSID, p.UserID, s.Config.Region).Scan(&wsID, &wsSlug); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				httpapi.WriteForbidden(w, r, "workspace_forbidden", "无权访问该工作空间", "你不是所选活跃工作空间的成员，或该空间已关闭。")
+				return
+			}
+			httpapi.WriteInternal(w, r)
+			return
+		}
+	} else {
+		if err := s.Pool.QueryRow(r.Context(), `
+			SELECT id, slug FROM workspaces WHERE personal_for = $1 AND state <> 'closed' LIMIT 1
+		`, p.UserID).Scan(&wsID, &wsSlug); err != nil {
+			if err2 := s.Pool.QueryRow(r.Context(), `
+				SELECT w.id, w.slug
+				FROM members m JOIN workspaces w ON w.id = m.workspace_id
+				WHERE m.user_id = $1 AND m.role = 'owner' AND w.state <> 'closed'
+				ORDER BY w.created_at ASC LIMIT 1
+			`, p.UserID).Scan(&wsID, &wsSlug); err2 != nil {
+				httpapi.WriteConflict(w, r, "no_workspace", "暂无可用工作空间", "请先创建个人或团队工作空间后再发起余额充值。")
+				return
+			}
 		}
 	}
 
@@ -448,6 +471,8 @@ func (s *Service) HandleTopupCredit(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"invoice_id":           invID.String(),
 		"invoice_no":           invNo,
+		"workspace_id":         wsID.String(),
+		"workspace_slug":       wsSlug,
 		"url":                  payRes.URL,
 		"action_type":          payRes.ActionType,
 		"qr_code_url":          payRes.QRCodeURL,

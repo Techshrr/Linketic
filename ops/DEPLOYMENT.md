@@ -1,6 +1,6 @@
-# Linketic · 部署与运维工程指南（v1.2.0）
+# Linketic · 部署与运维工程指南（v1.6.6）
 
-本指南面向开发、测试与运维人员，说明 Linketic v1.2.0（简体中文 `zh-CN` 单语版）的部署形态、服务拓扑、原生安装与运维工具、版本单一源、升级脱敏与上线前门禁。**站长分步图文教程请阅读 `docs/operator/`（或发行包内的中文离线手册）。本文件不包含任何真实密钥或生产凭证。**
+本指南面向开发、测试与运维人员，说明 Linketic v1.6.6（简体中文 `zh-CN` 单语版，数据库 Schema v15）的部署形态、服务拓扑、原生安装与运维工具、版本单一源、升级脱敏与上线前门禁。**站长分步图文教程请阅读 `docs/operator/`（或发行包内的中文离线手册）。本文件不包含任何真实密钥或生产凭证。**
 
 ## 1. 服务拓扑与三表面严格隔离
 
@@ -9,7 +9,7 @@
 | `apps/web`（静态产物） | 由反代托管 | 简体中文官网、文档、定价草案、法律审阅草案、免登录举报 | 仅代理 `/api/v1/*` 至 `18080`，严拒 `/api/v1/staff*` 与 `/staff/auth*`（返回 404） |
 | `apps/dashboard`（静态产物） | 由反代托管 | 登录注册、资源/文件/文本/主页/统计/隐私导出/密钥/计费控制台 | 仅代理 `/api/v1/*` 至 `18080`，严拒 `/api/v1/staff*` |
 | `apps/admin`（静态产物） | 由反代托管 | 平台运营后台（员工角色互斥） | 仅代理 `/api/v1/staff*` 与 `/staff/auth*` 至 `18082` |
-| `core-api`（客户口） | `127.0.0.1:18080` | 客户 API、匿名交接/举报、`/callbacks/stripe`、`/callbacks/ses` | 绝不挂载 `/api/v1/staff/*` |
+| `core-api`（客户口） | `127.0.0.1:18080` | 客户 API、匿名交接/举报、`/callbacks/stripe`、`/callbacks/alipay`、`/callbacks/wechat`、`/callbacks/ses` | 绝不挂载 `/api/v1/staff/*` |
 | `core-api`（员工口） | `127.0.0.1:18082` | 独立员工管理 API | 严拒客户会话 Cookie；生产禁用 `/staff/auth/dev-login` |
 | `edge-router` | `127.0.0.1:18081` | 访客分发网关（302/307、输密、严格限次、阅后即焚、文件 Range、Bio SSR） | 不挂载管理 API、不接收平台会话 Cookie；按 `REGION` 隔离 |
 | `worker` | `127.0.0.1:18083` | 异步任务（邮件、扫描、隐私导出、批量、域名、CSV、清理、对账） | 无公网监听 |
@@ -35,7 +35,7 @@
 | 子命令 | 用途 |
 |---|---|
 | `version [--json]` | 输出版本、`stage`（动态派生 `"V"+Version`）、提交哈希、构建时间、期望 Schema 与部署模式 |
-| `db-init` | 从空白库幂等初始化 PostgreSQL `001..008+` + Goose 表 + ClickHouse `001_analytics.sql` + 基础域名/法律占位元数据（区分迁移角色与运行角色；非空库先校验项目/环境/区域/schema；绝不导入测试用户或演示订单） |
+| `db-init` | 从空白库幂等初始化 PostgreSQL `001..015`（Schema v15）+ Goose 表 + ClickHouse `001_analytics.sql` / `002_analytics_status_geo.sql` + 基础域名/法律占位元数据（区分迁移角色与运行角色；非空库先校验项目/环境/区域/schema；绝不导入测试用户或演示订单） |
 | `admin init` | 一次性创建首位 `super_admin`（交互隐藏回显或 `--password-stdin`/`--password-file`；拒绝二次初始化；记录 `audit_log`；不打印明文口令） |
 | `admin recover` | 受审计恢复已有 `super_admin`（必填 `--reason`；默认撤销旧会话；记录 `audit_log`） |
 | `render-site` | 根据 `.env` 域名无编译刷新三端 `runtime-config.js`、HTML canonical/OG/JSON-LD、法律页、`robots.txt`/`sitemap.xml`/`llms.txt`，支持多套域名重复切换并校验零 `localhost`/`.test`/旧站残留 |
@@ -50,7 +50,7 @@
 - 域名与门禁：`apply-domain`、`release-gate --mode installable|staging|production|all`
 - 升级与回滚：`upgrade --package <tar.gz> [--sha256 HEX]`、`rollback <备份目录>`
 
-## 5. 数据库凭证与升级脚本脱敏（v1.1.4 关键修复）
+## 5. 数据库凭证与升级脚本脱敏
 
 - `ops/upgrade/linketic-upgrade.sh`、`ops/linketicctl` 严禁把完整含密码 `POSTGRES_DSN` 作为命令行参数传给 `psql`、`pg_dump`、`pg_restore`。
 - 统一解析为 **`0600` 临时 `PGPASSFILE`** + `PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE` 环境变量（并在脚本退出或异常失败时立即清理临时文件）。
@@ -59,7 +59,7 @@
 
 ## 6. 版本单一源与发布构建
 
-- 唯一版本输入：仓库根目录 `VERSION`（当前 `1.2.0`）。
+- 唯一版本输入：仓库根目录 `VERSION`（当前 `1.6.6`，数据库 Schema v15）。
 - 打包命令：
   - Windows：`pwsh -File scripts/build-release.ps1 -IncludeStatic`
   - Linux/macOS：`bash scripts/build-release.sh --include-static`

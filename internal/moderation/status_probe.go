@@ -3,10 +3,12 @@ package moderation
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -48,6 +50,9 @@ type StatusProbeWorker struct {
 	AppProbeURL  string
 	APIProbeURL  string
 	EdgeProbeURL string
+
+	clientOnce    sync.Once
+	defaultClient *http.Client
 }
 
 func (w *StatusProbeWorker) nowUTC() time.Time {
@@ -61,13 +66,16 @@ func (w *StatusProbeWorker) httpClient() *http.Client {
 	if w != nil && w.HTTPClient != nil {
 		return w.HTTPClient
 	}
-	return &http.Client{
-		Timeout: statusProbeTimeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			// 不跟随外部重定向，边缘服务 301/302 即代表正常运行
-			return http.ErrUseLastResponse
-		},
-	}
+	w.clientOnce.Do(func() {
+		w.defaultClient = &http.Client{
+			Timeout: statusProbeTimeout,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				// 不跟随外部重定向，边缘服务 301/302 即代表正常运行
+				return http.ErrUseLastResponse
+			},
+		}
+	})
+	return w.defaultClient
 }
 
 // RunOnce 执行一轮全部客户视角服务与活跃官方分发域名的探测，并清理超期或超限旧样本。
@@ -240,7 +248,10 @@ func (w *StatusProbeWorker) probeHTTP(ctx context.Context, key, group, label, ra
 		sm.Detail = "连接失败或响应超时"
 		return sm
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+	}()
 
 	sm.HTTPStatus = resp.StatusCode
 	switch {
@@ -309,7 +320,10 @@ func (w *StatusProbeWorker) probeFilesService(ctx context.Context, now time.Time
 		sm.Detail = "文件服务暂时不可达或响应超时"
 		return sm
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+	}()
 	sm.HTTPStatus = resp.StatusCode
 	if resp.StatusCode >= 500 {
 		sm.Status = "down"

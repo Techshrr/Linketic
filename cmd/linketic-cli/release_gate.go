@@ -416,6 +416,11 @@ func checkProduction(rootDir string, getEnv func(string) string, effectiveVer st
 	if !strings.EqualFold(getEnv("COOKIE_SECURE"), "true") {
 		block("INSECURE_COOKIE", "生产环境必须设置 COOKIE_SECURE=true")
 	}
+	for _, key := range []string{"POSTGRES_DSN", "REDIS_URL", "SHORT_HOST"} {
+		if getEnv(key) == "" {
+			block("MISSING_"+key, fmt.Sprintf("生产环境缺少必需配置 %s", key))
+		}
+	}
 	for _, key := range []string{"WEB_ORIGIN", "APP_ORIGIN", "STAFF_ORIGIN"} {
 		val := getEnv(key)
 		if val == "" {

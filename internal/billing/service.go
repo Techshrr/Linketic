@@ -195,6 +195,16 @@ func (s *Service) RefundViaActiveStripe(ctx context.Context, targetRef string, a
 	return cli.CreateRefund(ctx, targetRef, amountMinor, reason, idempKey)
 }
 
+func (s *Service) effectiveBrandName(ctx context.Context) string {
+	brand := nonEmptyStr(s.Config.BrandName, "Linketic")
+	if s.Settings != nil {
+		if g, _, _, _ := s.Settings.LoadGeneral(ctx); strings.TrimSpace(g.BrandName) != "" {
+			brand = strings.TrimSpace(g.BrandName)
+		}
+	}
+	return brand
+}
+
 func nonEmptyStr(a, b string) string {
 	if strings.TrimSpace(a) != "" {
 		return strings.TrimSpace(a)
@@ -544,7 +554,7 @@ func (s *Service) HandleCheckout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	periodLabel := map[string]string{"month": "月付", "year": "年付"}[input.Period]
-	planLabel := fmt.Sprintf("Linketic %s 套餐（%s）", strings.ToUpper(tier), periodLabel)
+	planLabel := fmt.Sprintf("%s %s 套餐（%s）", s.effectiveBrandName(r.Context()), strings.ToUpper(tier), periodLabel)
 	bcfg := s.loadBillingConfig(r.Context())
 	dueAt := now.Add(time.Duration(bcfg.InvoiceDueHours) * time.Hour)
 	items := []InvoiceItem{
@@ -1071,7 +1081,7 @@ func (s *Service) enqueueOwnerBillingMail(ctx context.Context, pgtx pgx.Tx, wid 
 	if err := pgtx.QueryRow(ctx, `
 		SELECT ue.address, ue.email_key, w.slug
 		FROM members m
-		JOIN user_emails ue ON ue.user_id = m.user_id AND ue.is_primary = true
+		JOIN user_emails ue ON ue.user_id = m.user_id AND ue.is_primary = true AND ue.retired_at IS NULL
 		JOIN workspaces w ON w.id = m.workspace_id
 		WHERE m.workspace_id = $1 AND m.role = 'owner'
 		LIMIT 1

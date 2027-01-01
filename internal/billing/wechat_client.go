@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/linketic/linketic/internal/platform/domainx"
+	"github.com/linketic/linketic/internal/platform/version"
 )
 
 const (
@@ -154,7 +155,7 @@ func (c *WechatPayClient) CreateNativeOrder(ctx context.Context, p WechatNativeO
 	}
 	desc := strings.TrimSpace(p.Description)
 	if desc == "" {
-		desc = "Linketic 套餐订阅"
+		desc = "套餐订阅"
 	}
 	reqPayload := map[string]any{
 		"appid":        c.AppID,
@@ -200,7 +201,7 @@ func (c *WechatPayClient) CreateNativeOrder(ctx context.Context, p WechatNativeO
 	req.Header.Set("Authorization", authHeader)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Linketic/1.2.5")
+	req.Header.Set("User-Agent", "Linketic/"+version.Version)
 
 	cli := c.HTTPClient
 	if cli == nil {

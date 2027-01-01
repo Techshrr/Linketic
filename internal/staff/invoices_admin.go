@@ -1001,10 +1001,14 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 				bizKey := fmt.Sprintf("staff_inv_resend:%s:%s", invID.String(), id.NewV7().String())
 				var tplKey string
 				var vars map[string]string
+				payable := amount - creditApplied
+				if payable < 0 {
+					payable = 0
+				}
 				switch status {
 				case "overdue":
 					tplKey = "invoice_overdue"
-					vars = map[string]string{"invoice_no": invNo, "amount": formatCurrencyMinor(cur, amount), "due_date": dueLabel}
+					vars = map[string]string{"invoice_no": invNo, "amount": formatCurrencyMinor(cur, payable), "due_date": dueLabel}
 				case "paid":
 					tplKey = "paid"
 					vars = map[string]string{"amount": formatCurrencyMinor(cur, amount), "expires": "详见控制台账单", "ref": invNo}
@@ -1028,7 +1032,7 @@ func (s *Service) HandleActInvoice(w http.ResponseWriter, r *http.Request) {
 					vars = map[string]string{"invoice_no": invNo, "reason": nonEmptyStr(reason, "账单已作废")}
 				default:
 					tplKey = "invoice_created"
-					vars = map[string]string{"invoice_no": invNo, "summary": summary, "amount": formatCurrencyMinor(cur, amount), "due_date": dueLabel}
+					vars = map[string]string{"invoice_no": invNo, "summary": summary, "amount": formatCurrencyMinor(cur, payable), "due_date": dueLabel}
 				}
 				_, _ = messaging.EnqueueWorkspaceOwnerMail(r.Context(), pgtx, s.Cipher, wsID, messaging.MailRequest{
 					WorkspaceID: &wsCopy,

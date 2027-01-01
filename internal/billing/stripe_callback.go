@@ -224,7 +224,10 @@ func (s *Service) HandleStripeCallback(w http.ResponseWriter, r *http.Request) {
 	})
 
 	var duplicate bool
+	var amountMismatch bool
 	err = tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		duplicate = false
+		amountMismatch = false
 		tag, err := pgtx.Exec(r.Context(), `
 			INSERT INTO provider_events (provider, event_id, kind, object_ref, minimal_payload, status)
 			VALUES ('stripe', $1, $2, $3, $4, 'processing')
@@ -244,7 +247,16 @@ func (s *Service) HandleStripeCallback(w http.ResponseWriter, r *http.Request) {
 			_, _ = pgtx.Exec(r.Context(), `UPDATE provider_events SET retry_count = retry_count + 1, minimal_payload = $2 WHERE provider='stripe' AND event_id=$1`, ev.ID, minimal)
 		}
 
-		if err := s.applyStripeEvent(r.Context(), pgtx, ev, eventTime); err != nil {
+		mismatch, err := s.applyStripeEvent(r.Context(), pgtx, ev, eventTime)
+		if err != nil {
+			return err
+		}
+		if mismatch {
+			amountMismatch = true
+			_, err = pgtx.Exec(r.Context(), `
+				UPDATE provider_events SET processed_at = NULL, status = 'needs_reconciliation', error_detail = 'amount_mismatch'
+				WHERE provider = 'stripe' AND event_id = $1
+			`, ev.ID)
 			return err
 		}
 		_, err = pgtx.Exec(r.Context(), `
@@ -270,6 +282,10 @@ func (s *Service) HandleStripeCallback(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteInternal(w, r)
 		return
 	}
+	if amountMismatch {
+		httpx.WriteProblem(w, r, http.StatusBadRequest, "amount_mismatch", "回调金额或币种不匹配", "Stripe 实付金额或币种与订单应付金额不一致，已拒绝履约并记录告警。", nil)
+		return
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "duplicate": duplicate})
 }
 
@@ -278,7 +294,7 @@ var (
 	errNeedsReconciliation = errors.New("needs_reconciliation")
 )
 
-func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEvent, eventTime time.Time) error {
+func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEvent, eventTime time.Time) (bool, error) {
 	obj := ev.Data.Object
 	subRef := obj.SubscriptionID()
 	if subRef == "" && obj.ID != "" && (ev.Type == "customer.subscription.deleted" || ev.Type == "customer.subscription.updated" || strings.HasPrefix(obj.ID, "sub_")) {
@@ -288,7 +304,7 @@ func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEv
 	if rawWID := obj.Meta("workspace_id"); rawWID != "" {
 		parsed, err := uuid.Parse(rawWID)
 		if err != nil {
-			return errBadStripeRef
+			return false, errBadStripeRef
 		}
 		wid = parsed
 	} else if rawRef := strings.TrimSpace(obj.ClientReferenceID); rawRef != "" {
@@ -327,49 +343,64 @@ func (s *Service) applyStripeEvent(ctx context.Context, pgtx pgx.Tx, ev stripeEv
 	if wid == uuid.Nil {
 		switch ev.Type {
 		case "checkout.session.completed", "invoice.paid", "invoice.payment_failed", "charge.refunded":
-			return errNeedsReconciliation
+			return false, errNeedsReconciliation
 		default:
-			return nil
+			return false, nil
 		}
 	}
 
 	// 按固定锁序锁定工作空间，串行化所有计费状态变更（AT-054/AT-055）
 	if err := tx.Acquire(ctx, pgtx, tx.LockSet{Workspaces: []uuid.UUID{wid}}); err != nil {
-		return err
+		return false, err
 	}
 
 	switch ev.Type {
 	case "checkout.session.completed":
-		return s.handleCheckoutSessionCompleted(ctx, pgtx, wid, obj, eventTime)
+		return s.handleCheckoutSessionCompleted(ctx, pgtx, wid, ev.ID, obj, eventTime)
 	case "invoice.paid":
-		return s.handleInvoicePaid(ctx, pgtx, wid, obj, eventTime)
+		return s.handleInvoicePaid(ctx, pgtx, wid, ev.ID, obj, eventTime)
 	case "invoice.payment_failed":
-		return s.handleInvoiceFailed(ctx, pgtx, wid, obj, eventTime)
+		return false, s.handleInvoiceFailed(ctx, pgtx, wid, obj, eventTime)
 	case "charge.refunded":
-		return s.handleChargeRefunded(ctx, pgtx, wid, ev.ID, obj, eventTime)
+		return false, s.handleChargeRefunded(ctx, pgtx, wid, ev.ID, obj, eventTime)
 	case "customer.subscription.deleted":
-		return s.handleSubscriptionDeleted(ctx, pgtx, wid, obj, eventTime)
+		return false, s.handleSubscriptionDeleted(ctx, pgtx, wid, obj, eventTime)
 	case "customer.subscription.updated":
-		return s.handleSubscriptionUpdated(ctx, pgtx, wid, obj, eventTime)
+		return false, s.handleSubscriptionUpdated(ctx, pgtx, wid, obj, eventTime)
 	default:
-		return nil
+		return false, nil
 	}
 }
 
-func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, eventTime time.Time) error {
+func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, evID string, obj stripeEventObject, eventTime time.Time) (bool, error) {
 	sessRef := strings.TrimSpace(obj.ID)
 	subRef := obj.SubscriptionID()
 	planID, ok := s.resolvePlanID(ctx, pgtx, obj)
 	period := strings.ToLower(obj.Meta("period"))
-	if !ok && sessRef != "" {
+
+	// 先读取已有 checkout session 的期望金额、币种、预建账单引用
+	var (
+		hasSess    bool
+		sessInvID  *uuid.UUID
+		sessCur    string
+		sessAmount int64
+	)
+	if sessRef != "" {
 		var dbPlan uuid.UUID
 		var dbPeriod string
-		if err := pgtx.QueryRow(ctx, `SELECT plan_id, period FROM billing_checkout_sessions WHERE session_ref=$1`, sessRef).Scan(&dbPlan, &dbPeriod); err == nil {
-			planID = dbPlan
+		if err := pgtx.QueryRow(ctx, `
+			SELECT plan_id, period, invoice_id, currency, amount_minor
+			FROM billing_checkout_sessions
+			WHERE session_ref = $1 AND workspace_id = $2
+		`, sessRef, wid).Scan(&dbPlan, &dbPeriod, &sessInvID, &sessCur, &sessAmount); err == nil {
+			hasSess = true
+			if !ok {
+				planID = dbPlan
+				ok = true
+			}
 			if period == "" {
 				period = dbPeriod
 			}
-			ok = true
 		}
 	}
 	if !ok {
@@ -383,6 +414,73 @@ func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.T
 		mode = "prepaid"
 	} else if mode != "prepaid" {
 		mode = "recurring"
+	}
+
+	// 单次预付首单/续费：先执行币种与实付金额校验，防止篡改或金额错配履约
+	if mode == "prepaid" && strings.EqualFold(obj.PaymentStatus, "paid") {
+		amt := obj.AmountTotal
+		if amt == 0 {
+			amt = obj.AmountPaid
+		}
+		cur := strings.ToUpper(nonEmpty(obj.Currency, "USD"))
+		if hasSess && sessAmount > 0 {
+			normSessCur := strings.ToUpper(strings.TrimSpace(sessCur))
+			if amt != sessAmount || (normSessCur != "" && cur != normSessCur) {
+				_, _ = audit.Record(ctx, pgtx, audit.Entry{
+					WorkspaceID: &wid, ActorKind: "system",
+					Event: "billing.callback_amount_mismatch", ObjectKind: "workspace", ObjectID: &wid,
+					RequestID: nonEmpty(evID, id.NewV7().String()),
+					Facts: map[string]any{
+						"provider": "stripe", "event_type": "checkout.session.completed",
+						"session_ref": sessRef, "expected_minor": sessAmount, "paid_minor": amt,
+						"expected_currency": normSessCur, "paid_currency": cur,
+					},
+				})
+				return true, nil
+			}
+		}
+		// 若关联了预建待付账单，同时核对其应付额与币种
+		var preInvID uuid.UUID
+		var preInvCur, preInvStatus string
+		var preInvAmt, preInvCredit int64
+		var foundPre bool
+		if sessInvID != nil && *sessInvID != uuid.Nil {
+			if err := pgtx.QueryRow(ctx, `
+				SELECT id, currency, status, amount_minor, credit_applied_minor
+				FROM invoices WHERE id = $1 AND workspace_id = $2
+			`, *sessInvID, wid).Scan(&preInvID, &preInvCur, &preInvStatus, &preInvAmt, &preInvCredit); err == nil {
+				foundPre = true
+			}
+		} else if sessRef != "" {
+			if err := pgtx.QueryRow(ctx, `
+				SELECT id, currency, status, amount_minor, credit_applied_minor
+				FROM invoices WHERE workspace_id = $1 AND checkout_session_ref = $2
+				ORDER BY created_at DESC LIMIT 1
+			`, wid, sessRef).Scan(&preInvID, &preInvCur, &preInvStatus, &preInvAmt, &preInvCredit); err == nil {
+				foundPre = true
+			}
+		}
+		if foundPre && (preInvStatus == "unpaid" || preInvStatus == "overdue" || preInvStatus == "open") && preInvAmt > 0 {
+			expectedPayable := preInvAmt - preInvCredit
+			if expectedPayable < 0 {
+				expectedPayable = 0
+			}
+			normPreCur := strings.ToUpper(strings.TrimSpace(preInvCur))
+			if amt != expectedPayable || (normPreCur != "" && cur != normPreCur) {
+				_, _ = audit.Record(ctx, pgtx, audit.Entry{
+					WorkspaceID: &wid, ActorKind: "system",
+					Event: "billing.callback_amount_mismatch", ObjectKind: "invoice", ObjectID: &preInvID,
+					RequestID: nonEmpty(evID, id.NewV7().String()),
+					Facts: map[string]any{
+						"provider": "stripe", "event_type": "checkout.session.completed",
+						"session_ref": sessRef, "invoice_id": preInvID.String(),
+						"expected_minor": expectedPayable, "paid_minor": amt,
+						"expected_currency": normPreCur, "paid_currency": cur,
+					},
+				})
+				return true, nil
+			}
+		}
 	}
 
 	if sessRef != "" {
@@ -400,20 +498,48 @@ func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.T
 		`, id.NewV7(), wid, planID, sessRef, obj.Customer, subRef, obj.PaymentIntent, obj.Invoice, mode, period, strings.ToUpper(nonEmpty(obj.Currency, "USD")))
 	}
 
-	// 订阅首单：建立 subscriptions 关联，供后续无 metadata 的 invoice.paid 精确反查
+	// 订阅首单：建立 subscriptions 关联，并认领回填预建账单的 subscription_id / payment_intent_ref / invoice_ref（杜绝首单重复建账单）
 	if subRef != "" {
 		periodStart := eventTime
 		periodEnd := eventTime.AddDate(0, 1, 0)
 		if period == "year" {
 			periodEnd = eventTime.AddDate(1, 0, 0)
 		}
-		_, err := pgtx.Exec(ctx, `
+		var subID uuid.UUID
+		err := pgtx.QueryRow(ctx, `
 			INSERT INTO subscriptions (id, workspace_id, plan_id, provider, external_id, customer_ref, status, mode, period_start, period_end, cancel_at_end)
 			VALUES ($1,$2,$3,'stripe',$4,$5,'active',$6,$7,$8,false)
 			ON CONFLICT (provider, external_id) DO UPDATE SET
 				customer_ref = CASE WHEN EXCLUDED.customer_ref <> '' THEN EXCLUDED.customer_ref ELSE subscriptions.customer_ref END
-		`, id.NewV7(), wid, planID, subRef, obj.Customer, mode, periodStart, periodEnd)
-		return err
+			RETURNING id
+		`, id.NewV7(), wid, planID, subRef, obj.Customer, mode, periodStart, periodEnd).Scan(&subID)
+		if err != nil {
+			return false, err
+		}
+		// 回填绑定的预建待付账单，确保随后到达的 invoice.paid 能准确认领原账单
+		var claimedPreInvID uuid.UUID
+		if sessInvID != nil && *sessInvID != uuid.Nil {
+			claimedPreInvID = *sessInvID
+		} else if sessRef != "" {
+			_ = pgtx.QueryRow(ctx, `
+				SELECT id FROM invoices
+				WHERE workspace_id = $1 AND checkout_session_ref = $2 AND status IN ('unpaid', 'overdue', 'open')
+				ORDER BY created_at DESC LIMIT 1
+			`, wid, sessRef).Scan(&claimedPreInvID)
+		}
+		if claimedPreInvID != uuid.Nil {
+			_, _ = pgtx.Exec(ctx, `
+				UPDATE invoices
+				SET subscription_id = COALESCE(subscription_id, $2),
+				    payment_intent_ref = CASE WHEN $3 <> '' AND payment_intent_ref = '' THEN $3 ELSE payment_intent_ref END,
+				    provider_ref = CASE
+				        WHEN $4 <> '' AND (provider_ref LIKE 'pending:%' OR provider_ref = '')
+				             AND NOT EXISTS (SELECT 1 FROM invoices WHERE provider_ref = $4)
+				        THEN $4 ELSE provider_ref END
+				WHERE id = $1 AND workspace_id = $5 AND status IN ('unpaid', 'overdue', 'open')
+			`, claimedPreInvID, subID, obj.PaymentIntent, strings.TrimSpace(obj.Invoice), wid)
+		}
+		return false, nil
 	}
 
 	// 单次预付首单/续费：若 payment_status=paid，复用共享 fulfillPrepaidOrder 执行串行锁、幂等与同套餐顺延
@@ -427,7 +553,7 @@ func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.T
 			amt = obj.AmountPaid
 		}
 		cur := strings.ToUpper(nonEmpty(obj.Currency, "USD"))
-		return s.fulfillPrepaidOrder(ctx, pgtx, prepaidFulfillParams{
+		return false, s.fulfillPrepaidOrder(ctx, pgtx, prepaidFulfillParams{
 			WorkspaceID:      wid,
 			PlanID:           planID,
 			SessionRef:       sessRef,
@@ -442,7 +568,7 @@ func (s *Service) handleCheckoutSessionCompleted(ctx context.Context, pgtx pgx.T
 			CompleteSession:  false,
 		})
 	}
-	return nil
+	return false, nil
 }
 
 func (s *Service) resolvePlanID(ctx context.Context, pgtx pgx.Tx, obj stripeEventObject) (uuid.UUID, bool) {
@@ -464,10 +590,10 @@ func (s *Service) resolvePlanID(ctx context.Context, pgtx pgx.Tx, obj stripeEven
 	return uuid.Nil, false
 }
 
-func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, eventTime time.Time) error {
+func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, evID string, obj stripeEventObject, eventTime time.Time) (bool, error) {
 	invRef := obj.ID
 	if invRef == "" {
-		return errBadStripeRef
+		return false, errBadStripeRef
 	}
 	subRef := obj.SubscriptionID()
 	cur := strings.ToUpper(strings.TrimSpace(obj.Currency))
@@ -489,12 +615,95 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 		mode = "recurring"
 	}
 
-	// AT-055 乱序防线 1：检查该发票是否已存在且已处于 refunded / partially_refunded 终态
-	var existingInvID uuid.UUID
-	var existingInvStatus string
-	invErr := pgtx.QueryRow(ctx, `SELECT id, status FROM invoices WHERE provider_ref = $1 FOR UPDATE`, invRef).Scan(&existingInvID, &existingInvStatus)
+	// AT-055 乱序防线 1：先按 provider_ref 精确查找该发票
+	var (
+		existingInvID        uuid.UUID
+		existingInvStatus    string
+		existingInvCur       string
+		existingInvAmt       int64
+		existingInvCredit    int64
+		existingInvSessRef   string
+		claimedPreInv        bool
+		boundSessRef         string
+		boundSessCur         string
+		boundSessAmt         int64
+		hasBoundSess         bool
+	)
+	invErr := pgtx.QueryRow(ctx, `
+		SELECT id, status, currency, amount_minor, credit_applied_minor, COALESCE(checkout_session_ref, '')
+		FROM invoices WHERE provider_ref = $1 FOR UPDATE
+	`, invRef).Scan(&existingInvID, &existingInvStatus, &existingInvCur, &existingInvAmt, &existingInvCredit, &existingInvSessRef)
 	invNotFound := errors.Is(invErr, pgx.ErrNoRows)
-	invIsRefunded := invErr == nil && (existingInvStatus == "refunded" || existingInvStatus == "partially_refunded")
+
+	// [P0-09] 若按 provider_ref 未命中，尝试认领首单预建待付账单（避免重复生成第二张账单）
+	var existingSubID uuid.UUID
+	var hasExistingSub bool
+	if subRef != "" {
+		if qErr := pgtx.QueryRow(ctx, `SELECT id FROM subscriptions WHERE provider='stripe' AND external_id=$1`, subRef).Scan(&existingSubID); qErr == nil {
+			hasExistingSub = true
+		}
+	}
+	if invNotFound {
+		var candInvID uuid.UUID
+		if subRef != "" {
+			if qErr := pgtx.QueryRow(ctx, `
+				SELECT session_ref, invoice_id, currency, amount_minor
+				FROM billing_checkout_sessions
+				WHERE workspace_id = $1 AND provider = 'stripe'
+				  AND (invoice_ref = $2 OR subscription_ref = $3)
+				  AND invoice_id IS NOT NULL
+				ORDER BY created_at DESC LIMIT 1
+			`, wid, invRef, subRef).Scan(&boundSessRef, &candInvID, &boundSessCur, &boundSessAmt); qErr == nil && candInvID != uuid.Nil {
+				hasBoundSess = true
+			}
+		}
+		if candInvID == uuid.Nil {
+			if qErr := pgtx.QueryRow(ctx, `
+				SELECT session_ref, invoice_id, currency, amount_minor
+				FROM billing_checkout_sessions
+				WHERE workspace_id = $1 AND provider = 'stripe' AND invoice_ref = $2 AND invoice_id IS NOT NULL
+				ORDER BY created_at DESC LIMIT 1
+			`, wid, invRef).Scan(&boundSessRef, &candInvID, &boundSessCur, &boundSessAmt); qErr == nil && candInvID != uuid.Nil {
+				hasBoundSess = true
+			}
+		}
+		if candInvID == uuid.Nil && hasExistingSub {
+			_ = pgtx.QueryRow(ctx, `
+				SELECT id FROM invoices
+				WHERE workspace_id = $1 AND subscription_id = $2
+				  AND status IN ('unpaid', 'overdue', 'open')
+				  AND (provider_ref LIKE 'pending:%' OR provider_ref = '')
+				ORDER BY created_at DESC LIMIT 1
+			`, wid, existingSubID).Scan(&candInvID)
+		}
+		if candInvID == uuid.Nil {
+			if metaSess := obj.Meta("session_ref"); metaSess != "" {
+				_ = pgtx.QueryRow(ctx, `
+					SELECT id FROM invoices
+					WHERE workspace_id = $1 AND checkout_session_ref = $2
+					  AND status IN ('unpaid', 'overdue', 'open')
+					  AND (provider_ref LIKE 'pending:%' OR provider_ref = '')
+					ORDER BY created_at DESC LIMIT 1
+				`, wid, metaSess).Scan(&candInvID)
+			}
+		}
+		if candInvID != uuid.Nil {
+			var cErr error
+			cErr = pgtx.QueryRow(ctx, `
+				SELECT id, status, currency, amount_minor, credit_applied_minor, COALESCE(checkout_session_ref, '')
+				FROM invoices
+				WHERE id = $1 AND workspace_id = $2
+				  AND status IN ('unpaid', 'overdue', 'open')
+				  AND (provider_ref LIKE 'pending:%' OR provider_ref = '')
+				FOR UPDATE
+			`, candInvID, wid).Scan(&existingInvID, &existingInvStatus, &existingInvCur, &existingInvAmt, &existingInvCredit, &existingInvSessRef)
+			if cErr == nil {
+				invNotFound = false
+				claimedPreInv = true
+			}
+		}
+	}
+	invIsRefunded := !invNotFound && (existingInvStatus == "refunded" || existingInvStatus == "partially_refunded")
 
 	// AT-055 乱序防线 2：检查该订阅是否已有更晚的失败/取消事件
 	var latestBadAt *time.Time
@@ -525,6 +734,60 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 
 	stale := invIsRefunded || hasRefundEvent || (latestBadAt != nil && !eventTime.After(*latestBadAt))
 
+	// [P2] 履约前核对货币与实付金额（仅针对未处于终态且有关联预建账单/首单会话的回调）
+	if !stale && !invNotFound {
+		// 若尚未读取到该账单绑定的首单会话，尝试通过 invoice_id / invoice_ref / checkout_session_ref 反查
+		if !hasBoundSess {
+			if qErr := pgtx.QueryRow(ctx, `
+				SELECT session_ref, currency, amount_minor
+				FROM billing_checkout_sessions
+				WHERE workspace_id = $1 AND provider = 'stripe'
+				  AND (invoice_id = $2 OR invoice_ref = $3 OR ($4 <> '' AND session_ref = $4))
+				ORDER BY created_at DESC LIMIT 1
+			`, wid, existingInvID, invRef, existingInvSessRef).Scan(&boundSessRef, &boundSessCur, &boundSessAmt); qErr == nil {
+				hasBoundSess = true
+			}
+		}
+		if hasBoundSess && boundSessAmt > 0 {
+			normSessCur := strings.ToUpper(strings.TrimSpace(boundSessCur))
+			if obj.AmountPaid != boundSessAmt || (normSessCur != "" && cur != normSessCur) {
+				_, _ = audit.Record(ctx, pgtx, audit.Entry{
+					WorkspaceID: &wid, ActorKind: "system",
+					Event: "billing.callback_amount_mismatch", ObjectKind: "invoice", ObjectID: &existingInvID,
+					RequestID: nonEmpty(evID, id.NewV7().String()),
+					Facts: map[string]any{
+						"provider": "stripe", "event_type": "invoice.paid",
+						"provider_ref": invRef, "session_ref": boundSessRef,
+						"expected_minor": boundSessAmt, "paid_minor": obj.AmountPaid,
+						"expected_currency": normSessCur, "paid_currency": cur,
+					},
+				})
+				return true, nil
+			}
+		}
+		if (existingInvStatus == "unpaid" || existingInvStatus == "overdue" || existingInvStatus == "open") && existingInvAmt > 0 {
+			expectedPayable := existingInvAmt - existingInvCredit
+			if expectedPayable < 0 {
+				expectedPayable = 0
+			}
+			normInvCur := strings.ToUpper(strings.TrimSpace(existingInvCur))
+			if obj.AmountPaid != expectedPayable || (normInvCur != "" && cur != normInvCur) {
+				_, _ = audit.Record(ctx, pgtx, audit.Entry{
+					WorkspaceID: &wid, ActorKind: "system",
+					Event: "billing.callback_amount_mismatch", ObjectKind: "invoice", ObjectID: &existingInvID,
+					RequestID: nonEmpty(evID, id.NewV7().String()),
+					Facts: map[string]any{
+						"provider": "stripe", "event_type": "invoice.paid",
+						"provider_ref": invRef, "invoice_id": existingInvID.String(),
+						"expected_minor": expectedPayable, "paid_minor": obj.AmountPaid,
+						"expected_currency": normInvCur, "paid_currency": cur,
+					},
+				})
+				return true, nil
+			}
+		}
+	}
+
 	// 确保订阅记录存在
 	var subID *uuid.UUID
 	if subRef != "" {
@@ -541,20 +804,20 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 				INSERT INTO subscriptions (id, workspace_id, plan_id, provider, external_id, customer_ref, status, mode, period_start, period_end, cancel_at_end)
 				VALUES ($1,$2,$3,'stripe',$4,$5,$6,$7,$8,$9,$10)
 			`, sid, wid, planID, subRef, obj.Customer, initialStatus, mode, periodStart, periodEnd, obj.CancelAtEnd); err != nil {
-				return err
+				return false, err
 			}
 		} else if sErr == nil && !stale && subStatus != "canceled" {
 			if _, err := pgtx.Exec(ctx, `
 				UPDATE subscriptions SET plan_id=$2, status='active', period_start=$3, period_end=$4, cancel_at_end=$5
 				WHERE id=$1
 			`, sid, planID, periodStart, periodEnd, obj.CancelAtEnd); err != nil {
-				return err
+				return false, err
 			}
 		}
 		subID = &sid
 	}
 
-	// 幂等创建发票记录（不覆盖 refunded/partially_refunded 终态）
+	// 幂等创建或认领回填发票记录（不覆盖 refunded/partially_refunded 终态）
 	if invNotFound {
 		existingInvID = id.NewV7()
 		invStatus := "paid"
@@ -569,27 +832,44 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,$10,'card',$11)
 			ON CONFLICT (provider_ref) DO NOTHING
 		`, existingInvID, wid, subID, invRef, obj.PaymentIntent, obj.Charge, obj.AmountPaid, obj.AmountPaid, cur, invStatus, eventTime); err != nil {
-			return err
+			return false, err
 		}
 	} else {
 		if stale {
 			_, _ = pgtx.Exec(ctx, `
 				UPDATE invoices SET
+					subscription_id = COALESCE(subscription_id, $4),
 					payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
 					charge_ref = CASE WHEN $3 <> '' THEN $3 ELSE charge_ref END
 				WHERE id = $1
-			`, existingInvID, obj.PaymentIntent, obj.Charge)
+			`, existingInvID, obj.PaymentIntent, obj.Charge, subID)
 		} else {
 			if _, err := pgtx.Exec(ctx, `
 				UPDATE invoices SET
+					provider_ref = CASE WHEN provider_ref LIKE 'pending:%' OR provider_ref = '' THEN $6 ELSE provider_ref END,
+					subscription_id = COALESCE(subscription_id, $7),
 					status = 'paid',
 					paid_at = COALESCE(paid_at, $4),
 					paid_minor = CASE WHEN $5 > 0 THEN $5 ELSE paid_minor END,
 					payment_intent_ref = CASE WHEN $2 <> '' THEN $2 ELSE payment_intent_ref END,
 					charge_ref = CASE WHEN $3 <> '' THEN $3 ELSE charge_ref END
 				WHERE id = $1 AND status NOT IN ('refunded', 'partially_refunded')
-			`, existingInvID, obj.PaymentIntent, obj.Charge, eventTime, obj.AmountPaid); err != nil {
-				return err
+			`, existingInvID, obj.PaymentIntent, obj.Charge, eventTime, obj.AmountPaid, invRef, subID); err != nil {
+				return false, err
+			}
+			if claimedPreInv {
+				_, _ = pgtx.Exec(ctx, `
+					UPDATE billing_checkout_sessions
+					SET invoice_id = COALESCE(invoice_id, $2),
+					    invoice_ref = CASE WHEN $3 <> '' THEN $3 ELSE invoice_ref END,
+					    subscription_ref = CASE WHEN $4 <> '' THEN $4 ELSE subscription_ref END,
+					    payment_intent_ref = CASE WHEN $5 <> '' THEN $5 ELSE payment_intent_ref END,
+					    status = 'completed',
+					    completed_at = COALESCE(completed_at, now())
+					WHERE workspace_id = $1
+					  AND provider = 'stripe'
+					  AND (invoice_id = $2 OR ($6 <> '' AND session_ref = $6))
+				`, wid, existingInvID, invRef, subRef, obj.PaymentIntent, nonEmpty(boundSessRef, existingInvSessRef))
 			}
 		}
 	}
@@ -602,7 +882,7 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 			RequestID: id.NewV7().String(),
 			Facts:     map[string]any{"provider_ref": invRef, "reason": "out_of_order_after_refund_or_failure"},
 		})
-		return nil
+		return false, nil
 	}
 
 	// 激活空间套餐与权益（幂等 source_key）
@@ -617,10 +897,10 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 		ON CONFLICT (workspace_id, source_key)
 		DO UPDATE SET benefits = EXCLUDED.benefits, ends_at = EXCLUDED.ends_at
 	`, id.NewV7(), wid, sourceKey, benefits, periodStart, periodEnd); err != nil {
-		return err
+		return false, err
 	}
 	if _, err := pgtx.Exec(ctx, `UPDATE workspaces SET plan_id = $2 WHERE id = $1`, wid, planID); err != nil {
-		return err
+		return false, err
 	}
 	_, _ = audit.Record(ctx, pgtx, audit.Entry{
 		WorkspaceID: &wid, ActorKind: "system",
@@ -633,7 +913,7 @@ func (s *Service) handleInvoicePaid(ctx context.Context, pgtx pgx.Tx, wid uuid.U
 		"ref":     invRef,
 		"expires": periodEnd.UTC().Format("2006-01-02"),
 	})
-	return nil
+	return false, nil
 }
 
 func (s *Service) handleInvoiceFailed(ctx context.Context, pgtx pgx.Tx, wid uuid.UUID, obj stripeEventObject, eventTime time.Time) error {
@@ -856,17 +1136,12 @@ func (s *Service) handleChargeRefunded(ctx context.Context, pgtx pgx.Tx, wid uui
 				`, *subUUID).Scan(&matchedSubExt)
 			}
 		}
-		// 仅撤销与被退发票匹配的权益（标记 benefits.status='refunded'），再重算空间最高有效套餐（AT-057）
-		matchKeys := []string{}
-		for _, cand := range []string{checkoutSessionRef, invProviderRef, invRef} {
-			cand = strings.TrimSpace(cand)
-			if cand != "" {
-				matchKeys = append(matchKeys, "stripe:cs:"+cand, "stripe:"+cand)
-			}
+		// 仅撤销与被退发票匹配的权益（标记 benefits.status='refunded'），口径与 staff.buildInvoiceRevokeSourceKeys 完全一致
+		subExtForKeys := ""
+		if !hasNewerPaidSubInvoice {
+			subExtForKeys = matchedSubExt
 		}
-		if !hasNewerPaidSubInvoice && matchedSubExt != "" {
-			matchKeys = append(matchKeys, "stripe:"+matchedSubExt)
-		}
+		matchKeys := buildStripeRefundMatchKeys(invID, invProviderRef, invRef, checkoutSessionRef, subExtForKeys)
 		if len(matchKeys) > 0 {
 			_, _ = pgtx.Exec(ctx, `
 				UPDATE entitlements
@@ -952,6 +1227,41 @@ func (s *Service) handleSubscriptionDeleted(ctx context.Context, pgtx pgx.Tx, wi
 		"time": eventTime.UTC().Format("2006-01-02 15:04 UTC"),
 	})
 	return nil
+}
+
+func buildStripeRefundMatchKeys(invID uuid.UUID, invProviderRef, invRef, checkoutSessionRef, matchedSubExt string) []string {
+	seen := make(map[string]bool)
+	var keys []string
+	add := func(k string) {
+		k = strings.TrimSpace(k)
+		if k != "" && !seen[k] {
+			seen[k] = true
+			keys = append(keys, k)
+		}
+	}
+	if invID != uuid.Nil {
+		add("inv:" + invID.String())
+		add("invoice_waive:" + invID.String())
+		add("invoice_mark_paid:" + invID.String())
+	}
+	if sess := strings.TrimSpace(checkoutSessionRef); sess != "" {
+		add("stripe:cs:" + sess)
+		add("alipay:cs:" + sess)
+		add("wechat:cs:" + sess)
+		add("cs:" + sess)
+	}
+	for _, cand := range []string{invProviderRef, invRef} {
+		cand = strings.TrimSpace(cand)
+		if cand != "" {
+			add("stripe:cs:" + cand)
+			add("stripe:" + cand)
+			add(cand)
+		}
+	}
+	if subExt := strings.TrimSpace(matchedSubExt); subExt != "" {
+		add("stripe:" + subExt)
+	}
+	return keys
 }
 
 func nonEmpty(v, fallback string) string {

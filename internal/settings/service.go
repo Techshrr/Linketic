@@ -1662,10 +1662,12 @@ func (s *Service) SaveSEO(ctx context.Context, staffID *uuid.UUID, v SEOValue) (
 			return 0, time.Time{}, errors.New("canonical_origin 须为有效的 http(s):// 站点地址")
 		}
 		v.CanonicalOrigin = strings.TrimRight(orig, "/")
-		// 仅当显式标记自定义且（或）与当前 WebOrigin 不同且未显式关闭自定义时保留覆写标记
 		curWeb := strings.TrimRight(strings.TrimSpace(s.Config.WebOrigin), "/")
-		if !v.CanonicalOriginCustom && curWeb != "" && strings.EqualFold(v.CanonicalOrigin, curWeb) {
+		if curWeb != "" && strings.EqualFold(v.CanonicalOrigin, curWeb) {
 			v.CanonicalOrigin = ""
+			v.CanonicalOriginCustom = false
+		} else {
+			v.CanonicalOriginCustom = true
 		}
 	} else {
 		v.CanonicalOriginCustom = false

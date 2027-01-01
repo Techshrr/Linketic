@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -41,24 +42,183 @@ type SESCallbackEvent struct {
 	OccurredAt    string `json:"occurred_at,omitempty"`
 }
 
-// SESCallbackProcessor 实现邮件回调核心状态机与退避抑制逻辑。
+// SESCallbackProcessor 实现邮件回调核心状态机与退避抑制逻辑（同时支持自定义 HMAC 与 AWS SNS/SES）。
 type SESCallbackProcessor struct {
 	Pool          *pgxpool.Pool
 	WebhookSecret string
+	SNSAllowlist  []string
 	AppEnv        string
 	Logger        *slog.Logger
+	HTTPClient    *http.Client
+	verifySNS     func(ctx context.Context, m SNSMessage, client *http.Client) error
 }
 
 // NewSESCallbackHandler 返回可直接挂载至 POST /callbacks/ses 的独立回调 HTTP Handler。
 // 校验原始字节 HMAC-SHA256 签名（头 X-Linketic-SES-Signature），拒绝未签名或篡改请求。
 func NewSESCallbackHandler(pool *pgxpool.Pool, webhookSecret, appEnv string, logger *slog.Logger) http.Handler {
-	proc := &SESCallbackProcessor{
+	return NewSESCallbackHandlerWithSNS(pool, webhookSecret, nil, appEnv, logger)
+}
+
+// NewSESCallbackHandlerWithSNS 返回同时支持自定义 HMAC（X-Linketic-SES-Signature）与 AWS SNS/SES 回调
+// （X-Amz-Sns-Message-Type、TopicArn 白名单、AWS 证书验签、SubscriptionConfirmation 防 SSRF 与退信/投诉自动处理）的 Handler。
+// snsAllowlist 对应 config.Config.SNSTopicARNAllowlist（逗号分隔字符串切分后的切片）。
+func NewSESCallbackHandlerWithSNS(pool *pgxpool.Pool, webhookSecret string, snsAllowlist []string, appEnv string, logger *slog.Logger) http.Handler {
+	cleanAllowlist := make([]string, 0, len(snsAllowlist))
+	for _, raw := range snsAllowlist {
+		for _, part := range strings.Split(raw, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				cleanAllowlist = append(cleanAllowlist, trimmed)
+			}
+		}
+	}
+	return &SESCallbackProcessor{
 		Pool:          pool,
 		WebhookSecret: strings.TrimSpace(webhookSecret),
+		SNSAllowlist:  cleanAllowlist,
 		AppEnv:        strings.ToLower(strings.TrimSpace(appEnv)),
 		Logger:        logger,
 	}
-	return proc
+}
+
+// ValidateSNSSubscribeURL 严格校验 AWS SNS SubscriptionConfirmation 的 SubscribeURL 必须为合法 HTTPS AWS SNS 域名，防止 SSRF。
+func ValidateSNSSubscribeURL(rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return errors.New("SubscribeURL 格式无效")
+	}
+	if u.User != nil {
+		return errors.New("SubscribeURL 不允许包含用户信息")
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return errors.New("SubscribeURL 必须使用 HTTPS")
+	}
+	host := strings.ToLower(u.Hostname())
+	if !snsCertHostRe.MatchString(host) {
+		return fmt.Errorf("拒绝非 AWS SNS 订阅确认域名: %s", host)
+	}
+	return nil
+}
+
+func (p *SESCallbackProcessor) snsHTTPClient() *http.Client {
+	if p.HTTPClient != nil {
+		cloned := *p.HTTPClient
+		cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return errors.New("拒绝跟随 SNS 请求重定向")
+		}
+		return &cloned
+	}
+	return &http.Client{
+		Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("拒绝跟随 SNS 请求重定向")
+		},
+	}
+}
+
+func (p *SESCallbackProcessor) confirmSNSSubscription(ctx context.Context, rawURL string) error {
+	if err := ValidateSNSSubscribeURL(rawURL); err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(rawURL), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := p.snsHTTPClient().Do(req)
+	if err != nil {
+		return fmt.Errorf("确认 SNS 订阅失败: %w", err)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16*1024))
+		_ = resp.Body.Close()
+	}()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("确认 SNS 订阅返回 HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func (p *SESCallbackProcessor) serveSNS(w http.ResponseWriter, r *http.Request, headerMsgType string) {
+	if len(p.SNSAllowlist) == 0 {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "SNS TopicArn 白名单未配置"})
+		return
+	}
+	rawBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256*1024))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "读取 SNS 请求体失败"})
+		return
+	}
+	var msg SNSMessage
+	if err := json.Unmarshal(rawBody, &msg); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "SNS 消息 JSON 格式无效"})
+		return
+	}
+	if strings.TrimSpace(msg.Type) == "" {
+		msg.Type = headerMsgType
+	} else if !strings.EqualFold(strings.TrimSpace(msg.Type), headerMsgType) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "SNS 消息类型头与载荷不一致"})
+		return
+	}
+	if !IsTopicARNAllowed(msg.TopicArn, strings.Join(p.SNSAllowlist, ",")) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "SNS TopicArn 不在白名单内"})
+		return
+	}
+	verifier := p.verifySNS
+	if verifier == nil {
+		verifier = VerifySNSWithCertFetch
+	}
+	if err := verifier(r.Context(), msg, p.HTTPClient); err != nil {
+		if p.Logger != nil {
+			p.Logger.Warn("AWS SNS 回调验签失败", slog.String("topic_arn", msg.TopicArn), slog.String("err", err.Error()))
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "SNS 签名校验未通过"})
+		return
+	}
+
+	switch msg.Type {
+	case "SubscriptionConfirmation":
+		if err := ValidateSNSSubscribeURL(msg.SubscribeURL); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+			return
+		}
+		if err := p.confirmSNSSubscription(r.Context(), msg.SubscribeURL); err != nil {
+			if p.Logger != nil {
+				p.Logger.Warn("确认 AWS SNS 订阅失败", slog.String("topic_arn", msg.TopicArn), slog.String("err", err.Error()))
+			}
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": "确认 SNS 订阅失败"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(ProcessResult{Accepted: true, Action: "subscription_confirmed"})
+	case "UnsubscribeConfirmation":
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(ProcessResult{Accepted: true, Action: "unsubscribe_acknowledged"})
+	case "Notification":
+		ev, err := ParseSNSMailEvent(msg)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+			return
+		}
+		res, err := p.ProcessEvent(r.Context(), ev)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(res)
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "不支持的 SNS 消息类型"})
+	}
 }
 
 // ComputeSESSignature 计算原始请求体的 HMAC-SHA256 十六进制签名。
@@ -93,6 +253,10 @@ func (p *SESCallbackProcessor) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": "仅支持 POST 请求"})
+		return
+	}
+	if snsMsgType := strings.TrimSpace(r.Header.Get("X-Amz-Sns-Message-Type")); snsMsgType != "" {
+		p.serveSNS(w, r, snsMsgType)
 		return
 	}
 	if p.WebhookSecret == "" {

@@ -107,6 +107,7 @@ type Service struct {
 	UpgradeGitHubAPIURL string
 	UpgradeHTTPClient   *http.Client
 	StripeRefund        func(ctx context.Context, invoiceRef string, amountMinor int64, reason, idempKey string) (string, error)
+	startedAt           time.Time
 }
 
 func (s *Service) checkRateLimit(w http.ResponseWriter, r *http.Request, bucket string, limit int64, window time.Duration) bool {
@@ -189,7 +190,7 @@ func NewService(pool *pgxpool.Pool, rdb *goredis.Client, cfg config.Config) (*Se
 	if err != nil {
 		return nil, err
 	}
-	return &Service{Pool: pool, Redis: rdb, Config: cfg, Cipher: c}, nil
+	return &Service{Pool: pool, Redis: rdb, Config: cfg, Cipher: c, startedAt: time.Now().UTC()}, nil
 }
 
 func (s *Service) staffSessionCookie() string {
@@ -419,15 +420,16 @@ func (s *Service) RequireStaff(next http.Handler) http.Handler {
 		}
 		digest := crypto.SHA256Bytes([]byte(raw))
 		var sessID, staffID uuid.UUID
-		var subj, role string
+		var subj, role, email, displayName string
 		var active bool
 		var exp time.Time
 		var revoked *time.Time
 		err := s.Pool.QueryRow(r.Context(), `
-			SELECT ss.id, ss.staff_id, ss.expires_at, ss.revoked_at, st.sso_subject, st.role, st.active
+			SELECT ss.id, ss.staff_id, ss.expires_at, ss.revoked_at, st.sso_subject, st.role, st.active,
+			       COALESCE(st.email, ''), COALESCE(st.display_name, '')
 			FROM staff_sessions ss JOIN staff st ON st.id = ss.staff_id
 			WHERE ss.digest = $1
-		`, digest).Scan(&sessID, &staffID, &exp, &revoked, &subj, &role, &active)
+		`, digest).Scan(&sessID, &staffID, &exp, &revoked, &subj, &role, &active, &email, &displayName)
 		if err != nil || !active || revoked != nil || !exp.After(time.Now().UTC()) {
 			httpapi.WriteUnauthorized(w, r, "员工会话已失效，请重新登录。")
 			return
@@ -453,7 +455,7 @@ func (s *Service) RequireStaff(next http.Handler) http.Handler {
 			_ = s.Redis.Expire(r.Context(), seenKey, idleTTL).Err()
 		}
 		next.ServeHTTP(w, r.WithContext(withStaff(r.Context(), StaffPrincipal{
-			StaffID: staffID, SessionID: sessID, Subject: subj, Role: role,
+			StaffID: staffID, SessionID: sessID, Subject: subj, Role: role, Email: email, DisplayName: displayName,
 		})))
 	})
 }
@@ -535,46 +537,87 @@ func requireReviewRole(w http.ResponseWriter, r *http.Request) (StaffPrincipal, 
 	return p, true
 }
 
-// HandleListReports 处理 GET /api/v1/staff/reports。
+// HandleListReports 处理 GET /api/v1/staff/reports（支持 state/q/cursor/limit 游标分页）。
 func (s *Service) HandleListReports(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireReviewRole(w, r); !ok {
 		return
 	}
-	rows, err := s.Pool.Query(r.Context(), `
+	q := r.URL.Query()
+	conds := []string{"1=1"}
+	args := make([]any, 0, 6)
+	addArg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	if st := strings.TrimSpace(q.Get("state")); st != "" {
+		conds = append(conds, "state = "+addArg(st))
+	}
+	if kw := strings.TrimSpace(q.Get("q")); kw != "" {
+		ph := addArg("%" + strings.ToLower(kw) + "%")
+		conds = append(conds, fmt.Sprintf("(LOWER(category) LIKE %s OR LOWER(state) LIKE %s OR LOWER(id::text) LIKE %s OR LOWER(COALESCE(resource_id::text, '')) LIKE %s)", ph, ph, ph, ph))
+	}
+	if curStr := strings.TrimSpace(q.Get("cursor")); curStr != "" {
+		ct, cid, ok := decodeTimeIDCursor(curStr)
+		if !ok {
+			httpapi.WriteBadRequest(w, r, "分页游标（cursor）无效。", map[string]string{"cursor": "格式无效"})
+			return
+		}
+		phT := addArg(ct)
+		phID := addArg(cid)
+		conds = append(conds, fmt.Sprintf("(created_at, id) < (%s, %s)", phT, phID))
+	}
+	limit := parsePageLimit(r)
+	limitPH := addArg(limit + 1)
+
+	rows, err := s.Pool.Query(r.Context(), fmt.Sprintf(`
 		SELECT id, resource_id, category, state, created_at
 		FROM reports
-		ORDER BY created_at DESC
-		LIMIT 50
-	`)
+		WHERE %s
+		ORDER BY created_at DESC, id DESC
+		LIMIT %s
+	`, strings.Join(conds, " AND "), limitPH), args...)
 	if err != nil {
 		httpapi.WriteInternal(w, r)
 		return
 	}
 	defer rows.Close()
-	items := make([]map[string]any, 0)
+	type reportRow struct {
+		id       uuid.UUID
+		resID    *uuid.UUID
+		cat, st  string
+		created  time.Time
+	}
+	list := make([]reportRow, 0)
 	for rows.Next() {
-		var rid uuid.UUID
-		var resID *uuid.UUID
-		var cat, state string
-		var ts time.Time
-		if rows.Scan(&rid, &resID, &cat, &state, &ts) == nil {
-			item := map[string]any{
-				"id":         rid.String(),
-				"category":   cat,
-				"state":      state,
-				"summary":    reportStateZH(state),
-				"created_at": ts.UTC().Format(time.RFC3339),
-			}
-			if resID != nil {
-				item["subject_id"] = resID.String()
-			}
-			items = append(items, item)
+		var rr reportRow
+		if rows.Scan(&rr.id, &rr.resID, &rr.cat, &rr.st, &rr.created) == nil {
+			list = append(list, rr)
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+	var nextCursor any
+	if len(list) > limit {
+		list = list[:limit]
+		last := list[len(list)-1]
+		nextCursor = encodeTimeIDCursor(last.created, last.id)
+	}
+	items := make([]map[string]any, 0, len(list))
+	for _, rr := range list {
+		item := map[string]any{
+			"id":         rr.id.String(),
+			"category":   rr.cat,
+			"state":      rr.st,
+			"summary":    reportStateZH(rr.st),
+			"created_at": rr.created.UTC().Format(time.RFC3339),
+		}
+		if rr.resID != nil {
+			item["subject_id"] = rr.resID.String()
+		}
+		items = append(items, item)
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nextCursor})
 }
 
-// HandleGetReport 处理 GET /api/v1/staff/reports/{id}（绝不暴露报告人邮箱明文）。
+// HandleGetReport 处理 GET /api/v1/staff/reports/{id}（绝不暴露报告人邮箱明文，附脱敏历史处置 actions）。
 func (s *Service) HandleGetReport(w http.ResponseWriter, r *http.Request) {
 	if _, ok := requireReviewRole(w, r); !ok {
 		return
@@ -605,11 +648,40 @@ func (s *Service) HandleGetReport(w http.ResponseWriter, r *http.Request) {
 	if host != "" {
 		summary = "目标主机：" + host + " · " + summary
 	}
+	actions := make([]map[string]any, 0)
+	if aRows, aErr := s.Pool.Query(r.Context(), `
+		SELECT id, action, reason, agent_id, created_at
+		FROM moderation_actions
+		WHERE report_id = $1
+		ORDER BY created_at ASC, id ASC
+	`, rid); aErr == nil {
+		defer aRows.Close()
+		for aRows.Next() {
+			var aid uuid.UUID
+			var act, reason string
+			var agentID *uuid.UUID
+			var ats time.Time
+			if aRows.Scan(&aid, &act, &reason, &agentID, &ats) == nil {
+				actorStr := ""
+				if agentID != nil {
+					actorStr = agentID.String()
+				}
+				actions = append(actions, map[string]any{
+					"id":         aid.String(),
+					"action":     act,
+					"reason":     reason,
+					"actor_id":   actorStr,
+					"created_at": ats.UTC().Format(time.RFC3339),
+				})
+			}
+		}
+	}
 	resp := map[string]any{
 		"id":         rid.String(),
 		"category":   cat,
 		"state":      state,
 		"summary":    summary,
+		"actions":    actions,
 		"created_at": ts.UTC().Format(time.RFC3339),
 	}
 	if resID != nil {

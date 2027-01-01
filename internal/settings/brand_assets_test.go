@@ -91,18 +91,36 @@ func TestValidateBrandAssetBytesAndSVGSecurity(t *testing.T) {
 		`<svg><style>.a{fill:url(data:image/png;base64,AAAA);}</style></svg>`,
 		`<svg><a><animate attributeName="href" values="javascript:alert(1)"/></a></svg>`,
 		`<svg><a><set attributeName="xlink:href" to="https://evil.example"/></a></svg>`,
-		`<svg><image href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/></svg>`,
-		`<svg><image xlink:href="data:image/svg+xml,%3Csvg%3E%3C/svg%3E"/></svg>`,
+		`<svg><animate attributeName="opacity" from="0" to="1" dur="1s"/></svg>`,
+		`<svg><set attributeName="fill" to="red"/></svg>`,
+		`<svg><handler>alert(1)</handler></svg>`,
+		`<?xml version="1.0"?><?xml-stylesheet type="text/xsl" href="evil.xsl"?><svg xmlns="http://www.w3.org/2000/svg"></svg>`,
+		`<!DOCTYPE svg [<!ENTITY xxe "test">]><svg xmlns="http://www.w3.org/2000/svg">&xxe;</svg>`,
+		`<svg xmlns="http://www.w3.org/2000/svg" xmlns:custom="http://www.w3.org/1999/xlink"><a custom:href="javascript:alert(1)">x</a></svg>`,
+		`<svg xmlns="http://www.w3.org/2000/svg"><image href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg=="/></svg>`,
+		`<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/></svg>`,
+		`<svg xmlns="http://www.w3.org/2000/svg"><image xlink:href="data:image/svg+xml,%3Csvg%3E%3C/svg%3E"/></svg>`,
+		`<svg xmlns="http://www.w3.org/2000/svg" style="fill:u/*x*/rl(https://evil.example/a.png)"></svg>`,
+		`<svg xmlns="http://www.w3.org/2000/svg" style="@/*x*/import 'https://evil.example/a.css'"></svg>`,
 	}
 	for _, s := range badSVGs {
 		if _, _, err := ValidateBrandAssetBytes(SlotLogoLight, []byte(s)); err == nil {
 			t.Fatalf("危险 SVG 未被拦截: %s", s)
 		}
 	}
-	// 合法同文档锚点引用仍应放行
-	safeStyleSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"></linearGradient></defs><style>.a{fill:url(#g)}</style><rect class="a" width="10" height="10"/><animate attributeName="opacity" from="0" to="1" dur="1s"/></svg>`)
+	// 合法同文档锚点引用与安全位图 data URI 应放行
+	safeStyleSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"></linearGradient></defs><style>.a{fill:url(#g)}</style><rect class="a" width="10" height="10"/></svg>`)
 	if _, _, err := ValidateBrandAssetBytes(SlotLogoLight, safeStyleSVG); err != nil {
-		t.Fatalf("合法同文档 #id style 与非 href animate 不应被误拦: %v", err)
+		t.Fatalf("合法同文档 #id style 不应被误拦: %v", err)
+	}
+	safeDataImageSVG := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,iVBORw0KGgo="/></svg>`)
+	if _, _, err := ValidateBrandAssetBytes(SlotLogoLight, safeDataImageSVG); err != nil {
+		t.Fatalf("合法 data:image/png 内嵌位图不应被误拦: %v", err)
+	}
+	// 空 WebOrigin 应回退相对路径
+	emptyOriginSvc := NewService(nil, nil, config.Config{})
+	if got := emptyOriginSvc.brandAssetPublicURL(SlotLogoLight, "1234567890abcdef"); got != "/brand-assets/logo_light?v=12345678" {
+		t.Fatalf("空 WebOrigin 品牌资产路径不符: %q", got)
 	}
 }
 

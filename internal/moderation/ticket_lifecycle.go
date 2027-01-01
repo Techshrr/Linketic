@@ -441,7 +441,10 @@ func (w *TicketLifecycleWorker) processReplyReminders(ctx context.Context, ops s
 			didRemind = true
 			return nil
 		}); err != nil {
-			return reminded, err
+			if w.Logger != nil {
+				w.Logger.Warn("单条工单未回复提醒失败，跳过继续", slog.String("ticket_id", tid.String()), slog.Any("err", err))
+			}
+			continue
 		}
 		if didRemind {
 			reminded++
