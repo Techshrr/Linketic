@@ -1,5 +1,33 @@
 {
   "schema_version": 1,
-  "status": "idle",
-  "version": null
+  "status": "candidate",
+  "version": "v1.6.3",
+  "channel": "正式版",
+  "prerelease": false,
+  "date": null,
+  "published_at": null,
+  "title": "彻底根治生产域名render-site阻断、全面解除域名硬编码、Compose v5诊断增强与全栈深度安全修复",
+  "summary": "无新增数据库迁移（Schema 维持 v15）。根治 v1.6.1/v1.6.2 正式域名升级 init 退出 1 的阻塞缺陷（生产包剔除 127.0.0.1:8025 开发提示、精确放行第三方路由库无端口 localhost 兜底、单行压缩 JS 全量扫描），彻底清除前后端硬编码 linketic.com 与统一全球公共后缀解析以支持任意自定义域名/Apex 根域及热换域，增强 Docker Compose v5 init 失败日志自动脱敏输出与打包权限位，并一次性修复全局深度审查发现的全部 P0–P3 安全、校验与一致性缺陷。",
+  "changes": [
+    {
+      "type": "修复",
+      "text": "根治 v1.6.1/v1.6.2 在正式域名与自定义域名生产部署/升级时 init 容器因 render-site 报错退出 1 的阻断缺陷：生产前端构建通过 import.meta.env.DEV 彻底剔除 Mailpit http://127.0.0.1:8025 与 fixture-google/@linketic.test 测试凭据；render-site 改用逐处匹配扫描压缩单行 JS，仅对 vendor-* 分包中 @tanstack/router-core 的裸无端口无路径 http://localhost 兜底精确放行，并移除过宽的 isOfficialLinketic 整组豁免；同步修正官网静态构建不再固化 127.0.0.1:4321。"
+    },
+    {
+      "type": "修复",
+      "text": "全面解除系统域名绑定，支持任意自定义域名、Apex 根域与多段公共后缀（.com.cn / .edu.cn / .ac.cn / .co.uk / .co.kr / .com.br 等）及热换域（Domain A→B）：Go 后端统一改用 golang.org/x/net/publicsuffix 解析可注册父域，三端前端统一复用 packages/ui 纯 TS 公共后缀表与带 HTTPS Secure 的跨子域 Cookie 工具；清除前后端硬编码 linketic.com / go.linketic.com / support@linketic.com / abuse@linketic.com / no-reply@linketic.com / errors.linketic.test 兜底；A→B 切换补齐 API/Edge 主机名与边界替换，修复 OG 默认图与 GitHub OAuth 回调地址（统一为 /auth/github/callback）切换后固化旧域的问题。"
+    },
+    {
+      "type": "修复",
+      "text": "修复 Docker Compose v5 升级排障日志被吞没及老 .env 兼容性问题：docker-ctl.sh wait_init_ok 先以 docker inspect 核验容器真实状态并在非 0/超时/失败时自动输出全量脱敏后的 init 日志尾部；docker-compose.base.yml 恢复非敏感安全默认值并隔离 gateway 避免继承后端密钥；修复 read_env_val 引号/CRLF 解析、init-env 域名大小写/端口/邮件域替换、redis://:@ 空密码绕过、entrypoint.sh 多段父域与 IPv6/ClickHouse 边界，新增 .gitattributes 强制纯 LF 并将 Windows docker bundle tar 打包改为确定性 POSIX 0755/0644 权限位；同步加固原生 install.sh / linketicctl / linketic-upgrade.sh。"
+    },
+    {
+      "type": "修复",
+      "text": "完成全系统深度安全与业务缺陷清零（Schema 维持 v15 兼容 v1.6.0）：修复账户注销阻断状态枚举失配、双人复核解封绕过、核心域名 release 保护绕过、在线升级 upload 篡改与并发互斥（pg_advisory_xact_lock）、SSRF 与 DNS 重绑定、密钥读取/解密失败静默覆写、Google OAuth JWKS 刷新与 nonce 限制、RBAC 邮箱探测 Oracle、外部退款事务持锁、邮件布局二次替换、幂等重放敏感路径遗漏；前端补齐高危操作 ConfirmDialog 二次确认、One Tap nonce 重初始化、auth 表单校验与 CSRF/204 保护、skeleton 防跳动及 Admin 路由懒加载拆包（主包 686 kB → 155 kB）。"
+    },
+    {
+      "type": "优化",
+      "text": "全链路接入生产无 --allow-test-hosts 硬门禁：升级 test_html_hygiene.mjs 扫描三端全量构建产物，并在 CI、build-docker-bundle.mjs 与 verify-release-artifacts.mjs 新增正式域名、第三方自定义域名及多段后缀 Apex A→B 换域三轮真实 render-site 零残留校验，同时纳入全部 docker-ctl 与 v1.6.3 回归测试。"
+    }
+  ]
 }
