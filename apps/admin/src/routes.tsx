@@ -5,6 +5,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ComponentType,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -24,6 +25,7 @@ import {
   BrandMark,
   Button,
   CaptchaWidget,
+  EmptyState,
   Field,
   Icon,
   PageSkeleton,
@@ -48,80 +50,138 @@ function isValidStaffEmail(raw: string): boolean {
   const atIdx = email.indexOf("@");
   return atIdx > 0 && atIdx < email.length - 1 && !email.slice(0, atIdx).includes("..");
 }
-const CaptchaSettingsPage = lazy(() =>
+const CHUNK_LOAD_ERROR_RE =
+  /chunkloaderror|loading chunk|failed to fetch dynamically imported module|importing a module script failed|error loading dynamically imported module/i;
+const CHUNK_RETRY_STORAGE_PREFIX = "lk_admin_chunk_retry:";
+
+function isChunkLoadError(error: unknown): boolean {
+  const name =
+    error && typeof error === "object" && typeof (error as { name?: unknown }).name === "string"
+      ? (error as { name: string }).name
+      : "";
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  return CHUNK_LOAD_ERROR_RE.test(`${name} ${message}`);
+}
+
+/**
+ * 运营后台按需分包加载封装：首次遇到 chunk 加载失败时自动刷新一次，
+ * 若刷新后仍失败则抛出给 ErrorBoundary 展示简体中文恢复界面。
+ */
+function lazyWithRetry<T extends ComponentType<any>>(
+  chunkKey: string,
+  loader: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    const storageKey = `${CHUNK_RETRY_STORAGE_PREFIX}${chunkKey}`;
+    try {
+      const mod = await loader();
+      try {
+        window.sessionStorage.removeItem(storageKey);
+      } catch {
+        // 忽略受限存储
+      }
+      return mod;
+    } catch (err) {
+      if (isChunkLoadError(err) && typeof window !== "undefined") {
+        try {
+          const alreadyRetried = window.sessionStorage.getItem(storageKey) === "1";
+          if (!alreadyRetried) {
+            window.sessionStorage.setItem(storageKey, "1");
+            window.location.reload();
+            return new Promise<{ default: T }>(() => {
+              // 刷新过程中保持挂起，避免闪现错误页
+            });
+          }
+        } catch {
+          // 存储不可用时交由错误边界提示手动刷新
+        }
+      }
+      throw err;
+    }
+  });
+}
+
+const CaptchaSettingsPage = lazyWithRetry("captcha-settings", () =>
   import("./pages/CaptchaSettingsPage").then((m) => ({ default: m.CaptchaSettingsPage })),
 );
-const CustomersPage = lazy(() =>
+const CustomersPage = lazyWithRetry("customers", () =>
   import("./pages/CustomersPage").then((m) => ({ default: m.CustomersPage })),
 );
-const FlagsPage = lazy(() => import("./pages/FlagsPage").then((m) => ({ default: m.FlagsPage })));
-const InvoicesAdminPage = lazy(() =>
+const FlagsPage = lazyWithRetry("flags", () =>
+  import("./pages/FlagsPage").then((m) => ({ default: m.FlagsPage })),
+);
+const InvoicesAdminPage = lazyWithRetry("invoices-admin", () =>
   import("./pages/InvoicesAdminPage").then((m) => ({ default: m.InvoicesAdminPage })),
 );
-const OverviewPage = lazy(() =>
+const OverviewPage = lazyWithRetry("overview", () =>
   import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })),
 );
-const PromosSettingsPage = lazy(() =>
+const PromosSettingsPage = lazyWithRetry("promos-settings", () =>
   import("./pages/PromosSettingsPage").then((m) => ({ default: m.PromosSettingsPage })),
 );
-const ReportDetailPage = lazy(() =>
+const ReportDetailPage = lazyWithRetry("report-detail", () =>
   import("./pages/ReportsPages").then((m) => ({ default: m.ReportDetailPage })),
 );
-const ReportsQueuePage = lazy(() =>
+const ReportsQueuePage = lazyWithRetry("reports-queue", () =>
   import("./pages/ReportsPages").then((m) => ({ default: m.ReportsQueuePage })),
 );
-const LegalSettingsPage = lazy(() =>
+const LegalSettingsPage = lazyWithRetry("legal-settings", () =>
   import("./pages/SettingsContentPages").then((m) => ({ default: m.LegalSettingsPage })),
 );
-const MailTemplatesPage = lazy(() =>
+const MailTemplatesPage = lazyWithRetry("mail-templates", () =>
   import("./pages/SettingsContentPages").then((m) => ({ default: m.MailTemplatesPage })),
 );
-const PlansSettingsPage = lazy(() =>
+const PlansSettingsPage = lazyWithRetry("plans-settings", () =>
   import("./pages/SettingsContentPages").then((m) => ({ default: m.PlansSettingsPage })),
 );
-const GeneralSettingsPage = lazy(() =>
+const GeneralSettingsPage = lazyWithRetry("general-settings", () =>
   import("./pages/SettingsCorePages").then((m) => ({ default: m.GeneralSettingsPage })),
 );
-const MailSettingsPage = lazy(() =>
+const MailSettingsPage = lazyWithRetry("mail-settings", () =>
   import("./pages/SettingsCorePages").then((m) => ({ default: m.MailSettingsPage })),
 );
-const PaymentsSettingsPage = lazy(() =>
+const PaymentsSettingsPage = lazyWithRetry("payments-settings", () =>
   import("./pages/SettingsCorePages").then((m) => ({ default: m.PaymentsSettingsPage })),
 );
-const SiteAppearanceSettingsPage = lazy(() =>
+const SiteAppearanceSettingsPage = lazyWithRetry("site-appearance-settings", () =>
   import("./pages/SettingsCorePages").then((m) => ({ default: m.SiteAppearanceSettingsPage })),
 );
-const DomainsSettingsPage = lazy(() =>
+const DomainsSettingsPage = lazyWithRetry("domains-settings", () =>
   import("./pages/SettingsExtendedPages").then((m) => ({ default: m.DomainsSettingsPage })),
 );
-const OperationsSettingsPage = lazy(() =>
+const OperationsSettingsPage = lazyWithRetry("operations-settings", () =>
   import("./pages/SettingsExtendedPages").then((m) => ({ default: m.OperationsSettingsPage })),
 );
-const SecuritySettingsPage = lazy(() =>
+const SecuritySettingsPage = lazyWithRetry("security-settings", () =>
   import("./pages/SettingsExtendedPages").then((m) => ({ default: m.SecuritySettingsPage })),
 );
-const SeoSettingsPage = lazy(() =>
+const SeoSettingsPage = lazyWithRetry("seo-settings", () =>
   import("./pages/SettingsExtendedPages").then((m) => ({ default: m.SeoSettingsPage })),
 );
-const StorageSettingsPage = lazy(() =>
+const StorageSettingsPage = lazyWithRetry("storage-settings", () =>
   import("./pages/SettingsExtendedPages").then((m) => ({ default: m.StorageSettingsPage })),
 );
-const SettingsNavigationPage = lazy(() =>
+const SettingsNavigationPage = lazyWithRetry("settings-navigation", () =>
   import("./pages/SettingsNavigationPage").then((m) => ({ default: m.SettingsNavigationPage })),
 );
-const UpgradeSettingsPage = lazy(() =>
+const UpgradeSettingsPage = lazyWithRetry("upgrade-settings", () =>
   import("./pages/UpgradeSettingsPage").then((m) => ({ default: m.UpgradeSettingsPage })),
 );
-const StaffManagementPage = lazy(() =>
+const StaffManagementPage = lazyWithRetry("staff-management", () =>
   import("./pages/StaffManagementPage").then((m) => ({ default: m.StaffManagementPage })),
 );
-const StaffModulePage = lazy(() =>
+const StaffModulePage = lazyWithRetry("staff-module", () =>
   import("./pages/StaffModulePage").then((m) => ({ default: m.StaffModulePage })),
 );
-const TicketDetailPage = lazy(() =>
+const TicketDetailPage = lazyWithRetry("ticket-detail", () =>
   import("./pages/TicketsPages").then((m) => ({ default: m.TicketDetailPage })),
 );
-const TicketsQueuePage = lazy(() =>
+const TicketsQueuePage = lazyWithRetry("tickets-queue", () =>
   import("./pages/TicketsPages").then((m) => ({ default: m.TicketsQueuePage })),
 );
 
@@ -134,17 +194,40 @@ function getSafeNextPath(raw: unknown): string {
 }
 
 function resolveAdminSkeletonVariant(pathname: string): PageSkeletonVariant {
-  if (pathname === "/" || pathname === "") {
+  const normalized =
+    pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  if (normalized === "/" || normalized === "") {
     return "admin";
   }
-  if (pathname.startsWith("/settings/") || pathname === "/security-captcha") {
+  switch (normalized) {
+    case "/settings/general":
+      return "admin-settings-general";
+    case "/settings/mail-templates":
+      return "admin-settings-templates";
+    case "/settings/plans":
+      return "admin-settings-plans";
+    case "/settings/promos":
+      return "admin-settings-promos";
+    case "/settings/upgrade":
+      return "admin-settings-upgrade";
+    case "/settings/legal":
+      return "admin-settings-legal";
+    case "/settings/captcha":
+    case "/security-captcha":
+      return "admin-settings-captcha";
+    case "/flags":
+      return "admin-flags";
+    default:
+      break;
+  }
+  if (normalized.startsWith("/settings/")) {
     return "admin-settings";
   }
   return "admin-table";
 }
 
 function RequireStaffAuth({ children }: { children: ReactNode }) {
-  const { staff, loading } = useStaffAuth();
+  const { staff, loading, bootstrapError, refreshStaff } = useStaffAuth();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const searchStr = useRouterState({ select: (s) => s.location.searchStr });
 
@@ -152,8 +235,33 @@ function RequireStaffAuth({ children }: { children: ReactNode }) {
     return (
       <PageSkeleton
         variant={resolveAdminSkeletonVariant(pathname)}
+        pathname={pathname}
         label="正在校验员工会话…"
       />
+    );
+  }
+
+  if (bootstrapError && !staff) {
+    return (
+      <main className="mx-auto flex min-h-[70vh] max-w-xl items-center justify-center p-6">
+        <div className="adm-panel w-full p-8">
+          <EmptyState
+            kind="error"
+            title="暂时无法校验员工会话"
+            description={bootstrapError}
+            action={
+              <Button variant="primary" onClick={() => void refreshStaff()}>
+                重新检查会话
+              </Button>
+            }
+            secondaryAction={
+              <Button variant="secondary" onClick={() => window.location.reload()}>
+                刷新页面
+              </Button>
+            }
+          />
+        </div>
+      </main>
     );
   }
 
@@ -174,6 +282,7 @@ function RequireStaffAuth({ children }: { children: ReactNode }) {
         fallback={
           <PageSkeleton
             variant={resolveAdminSkeletonVariant(pathname)}
+            pathname={pathname}
             label="正在加载页面模块…"
           />
         }

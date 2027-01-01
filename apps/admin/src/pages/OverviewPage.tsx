@@ -183,8 +183,16 @@ function formatTime(iso: string | undefined): string {
   }).format(d);
 }
 
-function formatMoney(minor: number): string {
-  return `¥${(minor / 100).toLocaleString("zh-CN", {
+function numVal(v: number | null | undefined): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}
+
+function fmtInt(v: number | null | undefined): string {
+  return numVal(v).toLocaleString("zh-CN");
+}
+
+function formatMoney(minor: number | null | undefined): string {
+  return `¥${(numVal(minor) / 100).toLocaleString("zh-CN", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -265,36 +273,40 @@ export function OverviewPage() {
   const recentAudit = (overviewQuery.data?.recent_audit ?? []).slice(0, 5);
   const allAuditCount = overviewQuery.data?.recent_audit?.length ?? 0;
 
+  const ticketsPending = kpis
+    ? numVal(kpis.tickets_open) + numVal(kpis.tickets_pending_approval)
+    : 0;
+
   const primaryKpis: KpiCellDef[] = kpis
     ? [
         {
           label: "注册用户",
-          value: kpis.users_total.toLocaleString("zh-CN"),
-          sub: `活跃 ${kpis.users_active.toLocaleString("zh-CN")}`,
+          value: fmtInt(kpis.users_total),
+          sub: `活跃 ${fmtInt(kpis.users_active)}`,
           to: "/users",
           icon: "team",
           tone: "blue",
         },
         {
           label: "工作空间",
-          value: kpis.workspaces_total.toLocaleString("zh-CN"),
-          sub: `启用功能开关 ${kpis.flags_enabled} 项`,
+          value: fmtInt(kpis.workspaces_total),
+          sub: `启用功能开关 ${fmtInt(kpis.flags_enabled)} 项`,
           to: "/workspaces",
           icon: "bio",
           tone: "purple",
         },
         {
           label: "有效资源",
-          value: kpis.resources_total.toLocaleString("zh-CN"),
-          sub: `正常分发 ${kpis.resources_active.toLocaleString("zh-CN")}`,
+          value: fmtInt(kpis.resources_total),
+          sub: `正常分发 ${fmtInt(kpis.resources_active)}`,
           to: "/resources",
           icon: "url",
           tone: "green",
         },
         {
           label: "自定义域名",
-          value: kpis.domains_custom.toLocaleString("zh-CN"),
-          sub: `已激活 ${kpis.domains_active.toLocaleString("zh-CN")}`,
+          value: fmtInt(kpis.domains_custom),
+          sub: `已激活 ${fmtInt(kpis.domains_active)}`,
           to: "/domains",
           icon: "domain",
           tone: "blue",
@@ -306,26 +318,23 @@ export function OverviewPage() {
     ? [
         {
           label: "待办工单",
-          value: (kpis.tickets_open + kpis.tickets_pending_approval).toLocaleString("zh-CN"),
-          sub: `待处理 ${kpis.tickets_open.toLocaleString("zh-CN")} · 待审批 ${kpis.tickets_pending_approval.toLocaleString("zh-CN")}`,
+          value: fmtInt(ticketsPending),
+          sub: `待处理 ${fmtInt(kpis.tickets_open)} · 待审批 ${fmtInt(kpis.tickets_pending_approval)}`,
           to: "/tickets",
           icon: "report",
-          tone:
-            kpis.tickets_open + kpis.tickets_pending_approval > 0
-              ? "amber"
-              : "green",
+          tone: ticketsPending > 0 ? "amber" : "green",
         },
         {
           label: "待核风控",
-          value: kpis.reports_pending.toLocaleString("zh-CN"),
-          sub: `待审申诉 ${kpis.appeals_pending.toLocaleString("zh-CN")}`,
+          value: fmtInt(kpis.reports_pending),
+          sub: `待审申诉 ${fmtInt(kpis.appeals_pending)}`,
           to: "/reports",
           icon: "review",
-          tone: kpis.reports_pending > 0 ? "red" : "green",
+          tone: numVal(kpis.reports_pending) > 0 ? "red" : "green",
         },
         {
           label: "已付账单",
-          value: kpis.invoices_paid_count.toLocaleString("zh-CN"),
+          value: fmtInt(kpis.invoices_paid_count),
           sub: `累计 ${formatMoney(kpis.invoices_paid_minor)}`,
           to: "/invoices",
           icon: "billing",
@@ -333,11 +342,11 @@ export function OverviewPage() {
         },
         {
           label: "24h 邮件",
-          value: kpis.mail_sent_24h.toLocaleString("zh-CN"),
-          sub: `失败 ${kpis.mail_failed_24h.toLocaleString("zh-CN")}`,
+          value: fmtInt(kpis.mail_sent_24h),
+          sub: `失败 ${fmtInt(kpis.mail_failed_24h)}`,
           to: "/mail",
           icon: "notification",
-          tone: kpis.mail_failed_24h > 0 ? "amber" : "blue",
+          tone: numVal(kpis.mail_failed_24h) > 0 ? "amber" : "blue",
         },
       ]
     : [];
@@ -405,8 +414,8 @@ export function OverviewPage() {
         },
         {
           label: "法律",
-          value: `${summary.legal_published_count}/9`,
-          dotTone: summary.legal_published_count >= 9 ? "ok" : "warn",
+          value: `${fmtInt(summary.legal_published_count)}/9`,
+          dotTone: numVal(summary.legal_published_count) >= 9 ? "ok" : "warn",
           to: "/settings/legal",
         },
       ]
@@ -600,7 +609,7 @@ export function OverviewPage() {
               <span className="lk-tabular">
                 {overviewQuery.isError
                   ? "总览暂未加载"
-                  : `当前待办 ${(kpis ? kpis.tickets_open + kpis.tickets_pending_approval : 0).toLocaleString("zh-CN")} 项`}
+                  : `当前待办 ${fmtInt(ticketsPending)} 项`}
               </span>
               <Link to="/tickets" className="font-medium text-[var(--fg)] no-underline hover:text-[var(--brand)]">
                 进入工单队列
@@ -723,26 +732,29 @@ export function OverviewPage() {
                   store?.ok ?? store?.configured,
                   store?.status ?? (store?.configured === false ? "unconfigured" : undefined),
                 );
-                const outboxPending = h.outbox?.due_pending ?? h.outbox?.pending ?? 0;
-                const outboxBacklog = h.outbox?.stale_pending ?? h.outbox?.backlog ?? 0;
-                const outboxFailed = h.outbox?.failed ?? 0;
-                const probesTotal =
+                const outboxPending = numVal(h.outbox?.due_pending ?? h.outbox?.pending);
+                const outboxBacklog = numVal(h.outbox?.stale_pending ?? h.outbox?.backlog);
+                const outboxFailed = numVal(h.outbox?.failed);
+                const probesTotal = numVal(
                   h.probes?.targets_total ??
-                  h.probes?.target_count ??
-                  h.probes?.total ??
-                  h.worker?.probes_total ??
-                  0;
+                    h.probes?.target_count ??
+                    h.probes?.total ??
+                    h.worker?.probes_total,
+                );
                 const probesHealthyRaw =
                   h.probes?.targets_healthy ??
                   h.probes?.healthy ??
                   h.worker?.probes_healthy;
                 const probesHealthy =
-                  typeof probesHealthyRaw === "number" ? probesHealthyRaw : null;
-                const probesDown =
+                  typeof probesHealthyRaw === "number" && Number.isFinite(probesHealthyRaw)
+                    ? probesHealthyRaw
+                    : null;
+                const probesDown = numVal(
                   h.probes?.down ??
-                  h.probes?.degraded ??
-                  h.worker?.probes_degraded ??
-                  (probesHealthy !== null ? Math.max(0, probesTotal - probesHealthy) : 0);
+                    h.probes?.degraded ??
+                    h.worker?.probes_degraded ??
+                    (probesHealthy !== null ? Math.max(0, probesTotal - probesHealthy) : 0),
+                );
                 const lastCheck = h.probes?.last_checked_at ?? h.worker?.last_checked_at;
 
                 return (
@@ -809,10 +821,10 @@ export function OverviewPage() {
                         />
                       </div>
                       <div className="lk-tabular text-lg font-semibold text-[var(--fg)]">
-                        {outboxPending.toLocaleString("zh-CN")} 条
+                        {fmtInt(outboxPending)} 条
                       </div>
                       <div className="lk-tabular truncate text-[11px] text-[var(--muted)]">
-                        超时 {outboxBacklog} · 重试 {h.outbox?.retrying ?? 0} · 失败 {outboxFailed}
+                        超时 {fmtInt(outboxBacklog)} · 重试 {fmtInt(h.outbox?.retrying)} · 失败 {fmtInt(outboxFailed)}
                       </div>
                     </div>
 

@@ -40,10 +40,50 @@ export function getStaffCsrfToken(): string | null {
   return readStaffCsrfCookie();
 }
 
+export const DEFAULT_STAFF_TIMEOUT_MS = 20_000;
+export const BOOTSTRAP_STAFF_TIMEOUT_MS = 12_000;
+
+export interface StaffFetchInit extends RequestInit {
+  timeoutMs?: number;
+}
+
+function createTimeoutSignal(timeoutMs: number, externalSignal?: AbortSignal | null) {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    isTimedOut: () => timedOut,
+    cleanup: () => {
+      globalThis.clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    },
+  };
+}
+
 /**
  * 确保持有有效的员工 CSRF 令牌：内存为空时先兜底读取 Cookie，仍为空则拉取一次匿名 bootstrap。
  */
-export async function ensureStaffCsrf(): Promise<string | null> {
+export async function ensureStaffCsrf(
+  timeoutMs: number = BOOTSTRAP_STAFF_TIMEOUT_MS,
+): Promise<string | null> {
   const existing = getStaffCsrfToken();
   if (existing) {
     if (!staffCsrfToken) staffCsrfToken = existing;
@@ -51,11 +91,17 @@ export async function ensureStaffCsrf(): Promise<string | null> {
   }
   if (!pendingCsrfPromise) {
     pendingCsrfPromise = (async () => {
+      const effectiveTimeoutMs =
+        typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+          ? timeoutMs
+          : BOOTSTRAP_STAFF_TIMEOUT_MS;
+      const timeoutCtrl = createTimeoutSignal(effectiveTimeoutMs);
       try {
         const res = await fetch("/staff/auth/bootstrap", {
           method: "GET",
           credentials: "include",
           cache: "no-store",
+          signal: timeoutCtrl.signal,
           headers: { Accept: "application/json" },
         });
         if (!res.ok) return null;
@@ -68,6 +114,7 @@ export async function ensureStaffCsrf(): Promise<string | null> {
       } catch {
         return getStaffCsrfToken();
       } finally {
+        timeoutCtrl.cleanup();
         pendingCsrfPromise = null;
       }
     })();
@@ -98,16 +145,24 @@ export class StaffApiError extends Error {
 
 const JSON_CONTENT_TYPE_RE = /application\/(?:[\w.+-]+\+)?json/i;
 
-export async function staffFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function staffFetch<T>(path: string, init: StaffFetchInit = {}): Promise<T> {
   if (!ALLOWED_PREFIX.test(path)) {
     throw new Error(`运营后台禁止请求非员工路径：${path}`);
   }
 
-  const headers = new Headers(init.headers);
+  const { timeoutMs, signal: externalSignal, ...fetchInit } = init;
+  const isBootstrap = /^\/staff\/auth\/bootstrap(?:\/|$|\?)/.test(path);
+  const effectiveTimeoutMs =
+    typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : isBootstrap
+        ? BOOTSTRAP_STAFF_TIMEOUT_MS
+        : DEFAULT_STAFF_TIMEOUT_MS;
+
+  const headers = new Headers(fetchInit.headers);
   headers.set("Accept", "application/json");
-  const method = (init.method ?? "GET").toUpperCase();
+  const method = (fetchInit.method ?? "GET").toUpperCase();
   if (method !== "GET" && method !== "HEAD") {
-    const isBootstrap = path.startsWith("/staff/auth/bootstrap");
     let csrf = getStaffCsrfToken();
     if (!csrf && !isBootstrap) {
       csrf = await ensureStaffCsrf();
@@ -121,20 +176,33 @@ export async function staffFetch<T>(path: string, init: RequestInit = {}): Promi
     if (csrf && !headers.has("X-CSRF-Token")) {
       headers.set("X-CSRF-Token", csrf);
     }
-    if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    if (fetchInit.body && !(fetchInit.body instanceof FormData) && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
   }
 
-  const res = await fetch(path, {
-    ...init,
-    credentials: "include",
-    cache: "no-store",
-    headers,
-  });
+  const timeoutCtrl = createTimeoutSignal(effectiveTimeoutMs, externalSignal);
+  let res: Response;
+  let rawText: string;
+  try {
+    res = await fetch(path, {
+      ...fetchInit,
+      signal: timeoutCtrl.signal,
+      credentials: "include",
+      cache: "no-store",
+      headers,
+    });
+    rawText = await res.text();
+  } catch (err) {
+    if (timeoutCtrl.isTimedOut()) {
+      throw new StaffApiError("请求超时，请检查网络连接或服务器负载后重试。", 408);
+    }
+    throw err;
+  } finally {
+    timeoutCtrl.cleanup();
+  }
 
   const contentType = res.headers.get("content-type") ?? "";
-  const rawText = await res.text();
   const trimmed = rawText.trim();
   const looksJson = JSON_CONTENT_TYPE_RE.test(contentType);
 
