@@ -3,9 +3,16 @@
  * 严禁访问任何客户 API（仅允许 /api/v1/staff/* 与 /staff/auth/*）。
  */
 const ALLOWED_PREFIX = /^\/(?:api\/v1\/staff|staff\/auth)(?:\/|$|\?)/;
+const STAFF_API_PREFIX = /^\/api\/v1\/staff(?:\/|$|\?)/;
+const STAFF_AUTH_LOGIN_PREFIX = /^\/staff\/auth\/(?:login|dev-login)(?:\/|$|\?)/;
 
 let staffCsrfToken: string | null = null;
 let pendingCsrfPromise: Promise<string | null> | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setStaffUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
 
 function readStaffCsrfCookie(): string | null {
   if (typeof document === "undefined" || !document.cookie) return null;
@@ -207,6 +214,15 @@ export async function staffFetch<T>(path: string, init: StaffFetchInit = {}): Pr
   const looksJson = JSON_CONTENT_TYPE_RE.test(contentType);
 
   if (!res.ok) {
+    if (
+      res.status === 401 &&
+      STAFF_API_PREFIX.test(path) &&
+      !STAFF_AUTH_LOGIN_PREFIX.test(path) &&
+      !/^\/api\/v1\/staff\/logout(?:\/|$|\?)/.test(path)
+    ) {
+      setStaffCsrfToken(null);
+      unauthorizedHandler?.();
+    }
     let problem: StaffProblemDetails | undefined;
     if (trimmed && (looksJson || trimmed.startsWith("{"))) {
       try {

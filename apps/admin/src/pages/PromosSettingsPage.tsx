@@ -48,6 +48,7 @@ export interface PromoCampaignItem {
 interface PromosResponse {
   items?: PromoCampaignItem[];
   campaigns?: PromoCampaignItem[];
+  web_origin?: string;
   version?: number;
   updated_at?: string;
 }
@@ -258,7 +259,7 @@ function fromDatetimeLocal(val: string): string | undefined {
 }
 
 function minorToYuanInput(minor: number | undefined): string {
-  if (typeof minor !== "number" || !Number.isFinite(minor) || minor <= 0) return "";
+  if (typeof minor !== "number" || !Number.isFinite(minor) || minor < 0) return "";
   return (minor / 100).toString();
 }
 
@@ -296,9 +297,9 @@ function getPromoStatusMeta(item: PromoCampaignItem): {
   return { label: "已启用", tone: "ok" };
 }
 
-function buildPromoUrl(slug: string, fallbackWebOrigin?: string): string {
+function buildPromoUrl(slug: string, serverWebOrigin?: string, fallbackWebOrigin?: string): string {
   const runtime = getRuntimeConfig();
-  const rawOrigin = runtime.webOrigin?.trim() || fallbackWebOrigin?.trim() || "";
+  const rawOrigin = serverWebOrigin?.trim() || runtime.webOrigin?.trim() || fallbackWebOrigin?.trim() || "";
   const base = rawOrigin
     ? rawOrigin.replace(/\/+$/, "")
     : typeof window !== "undefined"
@@ -366,10 +367,15 @@ export function PromosSettingsPage() {
     queryKey: ["staff", role ?? "anon", "settings-general-origins"],
     queryFn: () =>
       staffFetch<{ runtime_origins?: { web_origin?: string } }>("/api/v1/staff/settings/general"),
-    enabled: Boolean(staff) && (role === "super_admin" || role === "security") && !getRuntimeConfig().webOrigin,
+    enabled:
+      Boolean(staff) &&
+      (role === "super_admin" || role === "security") &&
+      !query.data?.web_origin &&
+      !getRuntimeConfig().webOrigin,
     staleTime: 60_000,
     retry: false,
   });
+  const serverWebOrigin = query.data?.web_origin;
   const fallbackWebOrigin = generalOriginQuery.data?.runtime_origins?.web_origin;
 
   const promos = useMemo<PromoCampaignItem[]>(() => {
@@ -589,7 +595,7 @@ export function PromosSettingsPage() {
   };
 
   const handleCopyLink = () => {
-    const url = buildPromoUrl(activePromo.slug, fallbackWebOrigin);
+    const url = buildPromoUrl(activePromo.slug, serverWebOrigin, fallbackWebOrigin);
     void writeClipboard(url).then((ok) => {
       if (ok) {
         toast.ok(`已复制活动链接：${url}`);
@@ -600,7 +606,7 @@ export function PromosSettingsPage() {
   };
 
   const activeStatus = getPromoStatusMeta(activePromo);
-  const previewUrl = buildPromoUrl(activePromo.slug, fallbackWebOrigin);
+  const previewUrl = buildPromoUrl(activePromo.slug, serverWebOrigin, fallbackWebOrigin);
 
   return (
     <SettingsLayout

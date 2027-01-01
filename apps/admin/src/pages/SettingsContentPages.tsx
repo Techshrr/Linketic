@@ -188,7 +188,6 @@ export function MailTemplatesPage() {
   const iframeHtml = useMemo(() => {
     const raw = previewData?.html?.trim() ?? "";
     const isDark = previewTheme === "dark";
-    const scheme = isDark ? "dark" : "light";
 
     // 与 product/mail/layout.html 及 internal/adapter/mail/mail.go 100% 同步的亮/暗双主题强制样式
     const themeOverrideCss = isDark
@@ -618,9 +617,25 @@ export function PlansSettingsPage() {
   const [usdYear, setUsdYear] = useState("0");
   const [saving, setSaving] = useState(false);
 
-  // 汇率、年付折扣与账单编号设置
+  // 汇率、年付折扣与账单编号设置（数字输入在编辑态存字符串草稿，避免吞小数点或无法清空重输）
   const [billingCfgOpen, setBillingCfgOpen] = useState(false);
   const [billingCfg, setBillingCfg] = useState<BillingConfigData>(DEFAULT_BILLING_CONFIG);
+  const [usdRateDraft, setUsdRateDraft] = useState(String(DEFAULT_BILLING_CONFIG.usd_to_cny_rate));
+  const [annualDiscountDraft, setAnnualDiscountDraft] = useState(
+    String(DEFAULT_BILLING_CONFIG.annual_discount_pct),
+  );
+  const [invoiceNextDraft, setInvoiceNextDraft] = useState(
+    String(DEFAULT_BILLING_CONFIG.invoice_next_number),
+  );
+  const [invoiceDueHoursDraft, setInvoiceDueHoursDraft] = useState(
+    String(DEFAULT_BILLING_CONFIG.invoice_due_hours),
+  );
+  const [invoiceReminderDraft, setInvoiceReminderDraft] = useState(
+    String(DEFAULT_BILLING_CONFIG.invoice_reminder_before_hours),
+  );
+  const [invoiceAutoCancelDraft, setInvoiceAutoCancelDraft] = useState(
+    String(DEFAULT_BILLING_CONFIG.invoice_auto_cancel_days),
+  );
   const [savingBillingCfg, setSavingBillingCfg] = useState(false);
 
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
@@ -638,19 +653,29 @@ export function PlansSettingsPage() {
   });
 
   useEffect(() => {
-    if (!billingCfgQuery.data) return;
-    setBillingCfg((prev) => ({
-      ...prev,
-      ...billingCfgQuery.data,
-      usd_to_cny_rate:
-        Number(billingCfgQuery.data?.usd_to_cny_rate) > 0
-          ? Number(billingCfgQuery.data.usd_to_cny_rate)
-          : prev.usd_to_cny_rate,
-      annual_discount_pct:
-        Number(billingCfgQuery.data?.annual_discount_pct) > 0
-          ? Number(billingCfgQuery.data.annual_discount_pct)
-          : prev.annual_discount_pct,
-    }));
+    const incoming = billingCfgQuery.data;
+    if (!incoming) return;
+    setBillingCfg((prev) => {
+      const next: BillingConfigData = {
+        ...prev,
+        ...incoming,
+        usd_to_cny_rate:
+          Number(incoming.usd_to_cny_rate) > 0
+            ? Number(incoming.usd_to_cny_rate)
+            : prev.usd_to_cny_rate,
+        annual_discount_pct:
+          Number(incoming.annual_discount_pct) > 0
+            ? Number(incoming.annual_discount_pct)
+            : prev.annual_discount_pct,
+      };
+      setUsdRateDraft(String(next.usd_to_cny_rate));
+      setAnnualDiscountDraft(String(next.annual_discount_pct));
+      setInvoiceNextDraft(String(next.invoice_next_number));
+      setInvoiceDueHoursDraft(String(next.invoice_due_hours));
+      setInvoiceReminderDraft(String(next.invoice_reminder_before_hours));
+      setInvoiceAutoCancelDraft(String(next.invoice_auto_cancel_days));
+      return next;
+    });
   }, [billingCfgQuery.data]);
 
   const items = query.data?.items ?? [];
@@ -682,12 +707,26 @@ export function PlansSettingsPage() {
     setFeedback(null);
   }, [activePlan?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 年付价格防呆校验：若月付 > 0，则年付必须介于 月付 ~ 月付*12 之间
+  // 价格防呆校验：先拦截负数与非法数字，再校验若月付 > 0 则年付介于 月付 ~ 月付*12 之间
   const priceValidationError = useMemo(() => {
-    const cm = Number(cnyMonth) || 0;
-    const cy = Number(cnyYear) || 0;
-    const um = Number(usdMonth) || 0;
-    const uy = Number(usdYear) || 0;
+    const fields: Array<{ label: string; raw: string }> = [
+      { label: "CNY 月付价", raw: cnyMonth },
+      { label: "CNY 年付价", raw: cnyYear },
+      { label: "USD 月付价", raw: usdMonth },
+      { label: "USD 年付价", raw: usdYear },
+    ];
+    for (const f of fields) {
+      const trimmed = f.raw.trim();
+      if (!trimmed) continue;
+      const n = Number(trimmed);
+      if (!Number.isFinite(n) || n < 0) {
+        return `${f.label}无效：请输入大于或等于 0 的金额。`;
+      }
+    }
+    const cm = Number(cnyMonth.trim()) || 0;
+    const cy = Number(cnyYear.trim()) || 0;
+    const um = Number(usdMonth.trim()) || 0;
+    const uy = Number(usdYear.trim()) || 0;
     if (cm > 0 && (cy < cm || cy > cm * 12)) {
       return `CNY 年付价（¥${cy}）异常：应介于月付价 ¥${cm} 与 12 倍月付 ¥${roundPrice2(cm * 12)} 之间。`;
     }
@@ -697,29 +736,56 @@ export function PlansSettingsPage() {
     return null;
   }, [cnyMonth, cnyYear, usdMonth, usdYear]);
 
+  const parsePositiveIntField = (raw: string, label: string, min = 1): number | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setFeedback({ tone: "warn", text: `${label}不能为空。` });
+      return null;
+    }
+    const n = Number(trimmed);
+    if (!Number.isInteger(n) || n < min) {
+      setFeedback({ tone: "warn", text: `${label}必须是大于或等于 ${min} 的整数。` });
+      return null;
+    }
+    return n;
+  };
+
   const handleSaveBillingConfig = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
-    if (billingCfg.usd_to_cny_rate <= 0) {
-      setFeedback({ tone: "warn", text: "USD / CNY 基准汇率必须大于 0。" });
+    const rateTrimmed = usdRateDraft.trim();
+    const rateNum = Number(rateTrimmed);
+    if (!rateTrimmed || !Number.isFinite(rateNum) || rateNum <= 0) {
+      setFeedback({ tone: "warn", text: "USD / CNY 基准汇率必须为大于 0 的有效数字。" });
       return;
     }
-    if (billingCfg.annual_discount_pct < 50 || billingCfg.annual_discount_pct > 100) {
-      setFeedback({ tone: "warn", text: "默认年付折扣百分比需在 50%–100% 之间。" });
+    const discountTrimmed = annualDiscountDraft.trim();
+    const discountNum = Number(discountTrimmed);
+    if (!discountTrimmed || !Number.isInteger(discountNum) || discountNum < 50 || discountNum > 100) {
+      setFeedback({ tone: "warn", text: "默认年付折扣百分比需为 50–100 之间的整数。" });
       return;
     }
+    const nextNum = parsePositiveIntField(invoiceNextDraft, "下一起始编号", 1);
+    if (nextNum === null) return;
+    const dueHours = parsePositiveIntField(invoiceDueHoursDraft, "未付账单过期小时数", 1);
+    if (dueHours === null) return;
+    const reminderHours = parsePositiveIntField(invoiceReminderDraft, "到期前提醒小时数", 1);
+    if (reminderHours === null) return;
+    const autoCancelDays = parsePositiveIntField(invoiceAutoCancelDraft, "逾期自动取消天数", 1);
+    if (autoCancelDays === null) return;
+
     setSavingBillingCfg(true);
     setFeedback(null);
     try {
       // 显式构造 9 个可写白名单字段，严禁透传只读的 version 与 updated_at
       const payload = {
-        usd_to_cny_rate: Number(billingCfg.usd_to_cny_rate),
-        annual_discount_pct: Math.round(Number(billingCfg.annual_discount_pct)),
+        usd_to_cny_rate: rateNum,
+        annual_discount_pct: discountNum,
         invoice_prefix_format: String(billingCfg.invoice_prefix_format ?? "").trim(),
-        invoice_next_number: Math.round(Number(billingCfg.invoice_next_number)),
-        invoice_due_hours: Math.round(Number(billingCfg.invoice_due_hours)),
-        invoice_reminder_before_hours: Math.round(Number(billingCfg.invoice_reminder_before_hours)),
-        invoice_auto_cancel_days: Math.round(Number(billingCfg.invoice_auto_cancel_days)),
+        invoice_next_number: nextNum,
+        invoice_due_hours: dueHours,
+        invoice_reminder_before_hours: reminderHours,
+        invoice_auto_cancel_days: autoCancelDays,
         personal_workspace_prefix: String(billingCfg.personal_workspace_prefix ?? "").trim(),
         external_status_url: String(billingCfg.external_status_url ?? "").trim(),
       };
@@ -740,19 +806,28 @@ export function PlansSettingsPage() {
   };
 
   const applyAnnualDiscount = () => {
-    const ratio = (billingCfg.annual_discount_pct || 80) / 100;
+    const parsedPct = Number(annualDiscountDraft.trim());
+    const effectivePct =
+      Number.isFinite(parsedPct) && parsedPct > 0 && parsedPct <= 100
+        ? parsedPct
+        : billingCfg.annual_discount_pct || 80;
+    const ratio = effectivePct / 100;
     const cm = Number(cnyMonth) || 0;
     const um = Number(usdMonth) || 0;
     if (cm > 0) setCnyYear(roundPrice2(cm * 12 * ratio));
     if (um > 0) setUsdYear(roundPrice2(um * 12 * ratio));
     setFeedback({
       tone: "ok",
-      text: `已按 ${billingCfg.annual_discount_pct}% 折扣联动填充年付价格（点击「保存套餐配置」后生效）。`,
+      text: `已按 ${effectivePct}% 折扣联动填充年付价格（点击「保存套餐配置」后生效）。`,
     });
   };
 
   const applyCnyToUsd = () => {
-    const rate = billingCfg.usd_to_cny_rate || 7.2;
+    const parsedRate = Number(usdRateDraft.trim());
+    const rate =
+      Number.isFinite(parsedRate) && parsedRate > 0
+        ? parsedRate
+        : billingCfg.usd_to_cny_rate || 7.2;
     const cm = Number(cnyMonth) || 0;
     const cy = Number(cnyYear) || 0;
     if (cm > 0) setUsdMonth(roundPrice2(cm / rate));
@@ -764,7 +839,11 @@ export function PlansSettingsPage() {
   };
 
   const applyUsdToCny = () => {
-    const rate = billingCfg.usd_to_cny_rate || 7.2;
+    const parsedRate = Number(usdRateDraft.trim());
+    const rate =
+      Number.isFinite(parsedRate) && parsedRate > 0
+        ? parsedRate
+        : billingCfg.usd_to_cny_rate || 7.2;
     const um = Number(usdMonth) || 0;
     const uy = Number(usdYear) || 0;
     if (um > 0) setCnyMonth(roundPrice2(um * rate));
@@ -785,8 +864,10 @@ export function PlansSettingsPage() {
     setSaving(true);
     setFeedback(null);
     try {
+      const cnyMonthVal = Number(cnyMonth.trim()) || 0;
+      const usdMonthVal = Number(usdMonth.trim()) || 0;
       const prices =
-        activePlan.tier === "enterprise" && !cnyMonth && !usdMonth
+        activePlan.tier === "enterprise" && cnyMonthVal === 0 && usdMonthVal === 0
           ? {}
           : {
               CNY: { month: yuanToMinor(cnyMonth), year: yuanToMinor(cnyYear) },
@@ -855,13 +936,8 @@ export function PlansSettingsPage() {
                       step="0.01"
                       min="0.01"
                       disabled={!canEdit}
-                      value={String(billingCfg.usd_to_cny_rate)}
-                      onChange={(e) =>
-                        setBillingCfg((prev) => ({
-                          ...prev,
-                          usd_to_cny_rate: Number(e.target.value) || 0,
-                        }))
-                      }
+                      value={usdRateDraft}
+                      onChange={(e) => setUsdRateDraft(e.target.value)}
                     />
                   )}
                 </Field>
@@ -871,16 +947,11 @@ export function PlansSettingsPage() {
                       {...props}
                       type="number"
                       step="1"
-                      min="1"
+                      min="50"
                       max="100"
                       disabled={!canEdit}
-                      value={String(billingCfg.annual_discount_pct)}
-                      onChange={(e) =>
-                        setBillingCfg((prev) => ({
-                          ...prev,
-                          annual_discount_pct: Number(e.target.value) || 0,
-                        }))
-                      }
+                      value={annualDiscountDraft}
+                      onChange={(e) => setAnnualDiscountDraft(e.target.value)}
                     />
                   )}
                 </Field>
@@ -909,13 +980,8 @@ export function PlansSettingsPage() {
                       min="1"
                       step="1"
                       disabled={!canEdit}
-                      value={String(billingCfg.invoice_next_number)}
-                      onChange={(e) =>
-                        setBillingCfg((prev) => ({
-                          ...prev,
-                          invoice_next_number: Math.max(1, Math.floor(Number(e.target.value) || 1)),
-                        }))
-                      }
+                      value={invoiceNextDraft}
+                      onChange={(e) => setInvoiceNextDraft(e.target.value)}
                     />
                   )}
                 </Field>
@@ -925,14 +991,10 @@ export function PlansSettingsPage() {
                       {...props}
                       type="number"
                       min="1"
+                      step="1"
                       disabled={!canEdit}
-                      value={String(billingCfg.invoice_due_hours)}
-                      onChange={(e) =>
-                        setBillingCfg((prev) => ({
-                          ...prev,
-                          invoice_due_hours: Math.max(1, Math.floor(Number(e.target.value) || 1)),
-                        }))
-                      }
+                      value={invoiceDueHoursDraft}
+                      onChange={(e) => setInvoiceDueHoursDraft(e.target.value)}
                     />
                   )}
                 </Field>
@@ -942,14 +1004,10 @@ export function PlansSettingsPage() {
                       {...props}
                       type="number"
                       min="1"
+                      step="1"
                       disabled={!canEdit}
-                      value={String(billingCfg.invoice_reminder_before_hours)}
-                      onChange={(e) =>
-                        setBillingCfg((prev) => ({
-                          ...prev,
-                          invoice_reminder_before_hours: Math.max(1, Math.floor(Number(e.target.value) || 1)),
-                        }))
-                      }
+                      value={invoiceReminderDraft}
+                      onChange={(e) => setInvoiceReminderDraft(e.target.value)}
                     />
                   )}
                 </Field>
@@ -959,14 +1017,10 @@ export function PlansSettingsPage() {
                       {...props}
                       type="number"
                       min="1"
+                      step="1"
                       disabled={!canEdit}
-                      value={String(billingCfg.invoice_auto_cancel_days)}
-                      onChange={(e) =>
-                        setBillingCfg((prev) => ({
-                          ...prev,
-                          invoice_auto_cancel_days: Math.max(1, Math.floor(Number(e.target.value) || 1)),
-                        }))
-                      }
+                      value={invoiceAutoCancelDraft}
+                      onChange={(e) => setInvoiceAutoCancelDraft(e.target.value)}
                     />
                   )}
                 </Field>
@@ -1278,7 +1332,11 @@ export function PlansSettingsPage() {
                   <div className="space-y-1.5 border-t border-[var(--line)] pt-3">
                     <div className="text-sm font-semibold text-[var(--fg)]">{PLAN_LABELS[activePlan.tier] ?? activePlan.tier}</div>
                     <div className="lk-tabular text-2xl font-semibold text-[var(--fg)]">
-                      {activePlan.tier === "enterprise" && !Number(cnyMonth) ? "按需报价" : `¥${cnyMonth || "0"} / 月`}
+                      {activePlan.tier === "enterprise" &&
+                      !(Number(cnyMonth.trim()) > 0) &&
+                      !(Number(usdMonth.trim()) > 0)
+                        ? "按需报价"
+                        : `¥${cnyMonth || "0"} / 月`}
                     </div>
                     <div className="lk-tabular text-xs text-[var(--muted)]">
                       年付 ¥{cnyYear || "0"} · 美元 ${usdMonth || "0"}/月
@@ -1287,20 +1345,6 @@ export function PlansSettingsPage() {
                       自定义域名：{limitsDraft.domains === null ? "不限" : String(limitsDraft.domains ?? 0)} · 团队席位：{limitsDraft.seats === null ? "不限" : String(limitsDraft.seats ?? 0)}
                     </div>
                   </div>
-                  {canEdit ? (
-                    <div className="border-t border-[var(--line)] pt-3">
-                      <Button
-                        type="submit"
-                        fullWidth
-                        variant="primary"
-                        pending={saving}
-                        disabled={Boolean(priceValidationError)}
-                        loadingLabel="保存中…"
-                      >
-                        保存套餐配置
-                      </Button>
-                    </div>
-                  ) : null}
                 </section>
               </aside>
             </form>

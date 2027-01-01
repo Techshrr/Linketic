@@ -87,6 +87,16 @@ interface SEOPageOverride {
   description: string;
 }
 
+interface SEOPageOverrideItem extends SEOPageOverride {
+  _uid: string;
+}
+
+let seoOverrideUidSeq = 0;
+function nextSeoOverrideUid(): string {
+  seoOverrideUidSeq += 1;
+  return `seo-ov-${seoOverrideUidSeq}`;
+}
+
 interface GeoFaqItem {
   question: string;
   answer: string;
@@ -102,6 +112,8 @@ interface SEOSettingsData {
   og_image_url: string;
   twitter_card: "summary_large_image" | "summary";
   canonical_origin: string;
+  canonical_origin_raw?: string;
+  canonical_origin_custom?: boolean;
   allow_indexing: boolean;
   allow_ai_crawlers: boolean;
   ai_crawler_policy?: AICrawlerPolicy;
@@ -117,6 +129,7 @@ interface SEOSettingsData {
   page_overrides: SEOPageOverride[];
   version: number;
   updated_at?: string;
+  runtime_meta?: SettingsRuntimeMeta;
 }
 
 const AI_POLICY_OPTIONS: Array<{
@@ -163,6 +176,7 @@ export function SeoSettingsPage() {
   const [ogImageUrl, setOgImageUrl] = useState("");
   const [twitterCard, setTwitterCard] = useState<"summary_large_image" | "summary">("summary_large_image");
   const [canonicalOrigin, setCanonicalOrigin] = useState("");
+  const [canonicalOriginCustom, setCanonicalOriginCustom] = useState(false);
   const [allowIndexing, setAllowIndexing] = useState(true);
   const [aiCrawlerPolicy, setAiCrawlerPolicy] = useState<AICrawlerPolicy>("allow_all");
   const [googleVerify, setGoogleVerify] = useState("");
@@ -178,7 +192,7 @@ export function SeoSettingsPage() {
   const [geoSameAsText, setGeoSameAsText] = useState("");
   const [geoFaqs, setGeoFaqs] = useState<GeoFaqItem[]>([]);
 
-  const [overrides, setOverrides] = useState<SEOPageOverride[]>([]);
+  const [overrides, setOverrides] = useState<SEOPageOverrideItem[]>([]);
   const [serpEngine, setSerpEngine] = useState<"google" | "baidu">("google");
   const [previewImgFailed, setPreviewImgFailed] = useState(false);
   const [previewImgRetry, setPreviewImgRetry] = useState(0);
@@ -219,7 +233,8 @@ export function SeoSettingsPage() {
     setOgDescription(d.og_description);
     setOgImageUrl(d.og_image_url);
     setTwitterCard(d.twitter_card === "summary" ? "summary" : "summary_large_image");
-    setCanonicalOrigin(d.canonical_origin);
+    setCanonicalOrigin(d.canonical_origin_custom ? (d.canonical_origin_raw ?? d.canonical_origin) : d.canonical_origin);
+    setCanonicalOriginCustom(Boolean(d.canonical_origin_custom));
     setAllowIndexing(Boolean(d.allow_indexing));
     const policy =
       d.ai_crawler_policy === "search_only" ||
@@ -239,7 +254,11 @@ export function SeoSettingsPage() {
     setGeoCapabilities(Array.isArray(d.geo_key_capabilities) ? d.geo_key_capabilities : []);
     setGeoSameAsText(formatListText(d.geo_same_as));
     setGeoFaqs(Array.isArray(d.geo_faqs) ? d.geo_faqs : []);
-    setOverrides(Array.isArray(d.page_overrides) ? d.page_overrides : []);
+    setOverrides(
+      Array.isArray(d.page_overrides)
+        ? d.page_overrides.map((row) => ({ ...row, _uid: nextSeoOverrideUid() }))
+        : [],
+    );
     setPreviewImgFailed(false);
   }, [query.data]);
 
@@ -328,7 +347,7 @@ export function SeoSettingsPage() {
   const handleAddOverride = (presetPath = "") => {
     setOverrides((prev) => {
       if (presetPath && prev.some((row) => row.path === presetPath)) return prev;
-      return [...prev, { path: presetPath, title: "", keywords: "", description: "" }];
+      return [...prev, { _uid: nextSeoOverrideUid(), path: presetPath, title: "", keywords: "", description: "" }];
     });
   };
 
@@ -352,6 +371,16 @@ export function SeoSettingsPage() {
         pendingCap && !geoCapabilities.includes(pendingCap)
           ? [...geoCapabilities, pendingCap]
           : geoCapabilities;
+      const defaultWebOrigin = (
+        generalOriginQuery.data?.runtime_origins?.web_origin?.trim() ||
+        getRuntimeConfig().webOrigin?.trim() ||
+        ""
+      ).replace(/\/+$/, "");
+      const trimmedCanonical = canonicalOrigin.trim().replace(/\/+$/, "");
+      const isCustomCanonical =
+        canonicalOriginCustom &&
+        trimmedCanonical !== "" &&
+        trimmedCanonical.toLowerCase() !== defaultWebOrigin.toLowerCase();
 
       await staffFetch<SEOSettingsData>("/api/v1/staff/settings/seo", {
         method: "PUT",
@@ -364,7 +393,8 @@ export function SeoSettingsPage() {
           og_description: ogDescription.trim(),
           og_image_url: ogImageUrl.trim(),
           twitter_card: twitterCard,
-          canonical_origin: canonicalOrigin.trim(),
+          canonical_origin: isCustomCanonical ? trimmedCanonical : "",
+          canonical_origin_custom: isCustomCanonical,
           allow_indexing: allowIndexing,
           allow_ai_crawlers: aiCrawlerPolicy !== "disallow_all",
           ai_crawler_policy: aiCrawlerPolicy,
@@ -597,9 +627,44 @@ export function SeoSettingsPage() {
                         <TextInput {...props} disabled={!canEdit} value={titleTemplate} onChange={(e) => setTitleTemplate(e.target.value)} placeholder="{title} · Linketic" />
                       )}
                     </Field>
-                    <Field label="规范主域（Canonical Origin）" help="例如 https://www.example.com，不含末尾斜杠。">
+                    <Field
+                      label="规范主域（Canonical Origin）"
+                      help={
+                        canonicalOriginCustom
+                          ? "当前为自定义规范主域；填写与环境默认相同的域名或取消勾选将自动切回默认。"
+                          : "默认跟随环境变量 WEB_ORIGIN，勾选下方选项可覆盖为自定义规范主域。"
+                      }
+                    >
                       {(props) => (
-                        <TextInput {...props} disabled={!canEdit} value={canonicalOrigin} onChange={(e) => setCanonicalOrigin(e.target.value)} placeholder="https://www.example.com" />
+                        <div className="space-y-2">
+                          <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              disabled={!canEdit}
+                              checked={canonicalOriginCustom}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setCanonicalOriginCustom(checked);
+                                if (!checked) {
+                                  setCanonicalOrigin(
+                                    generalOriginQuery.data?.runtime_origins?.web_origin?.trim() ||
+                                      getRuntimeConfig().webOrigin?.trim() ||
+                                      "",
+                                  );
+                                }
+                              }}
+                              className="h-3.5 w-3.5 accent-[var(--brand)]"
+                            />
+                            <span>使用自定义规范主域（取消勾选则跟随环境默认）</span>
+                          </label>
+                          <TextInput
+                            {...props}
+                            disabled={!canEdit || !canonicalOriginCustom}
+                            value={canonicalOrigin}
+                            onChange={(e) => setCanonicalOrigin(e.target.value)}
+                            placeholder="https://www.example.com"
+                          />
+                        </div>
                       )}
                     </Field>
                   </div>
@@ -968,7 +1033,7 @@ export function SeoSettingsPage() {
                   ) : (
                     <div className="divide-y divide-[var(--line)] border-t border-[var(--line)]">
                       {overrides.map((row, idx) => (
-                        <div key={`${idx}-${row.path}`} className="space-y-3 py-4 first:pt-4 last:pb-0">
+                        <div key={row._uid} className="space-y-3 py-4 first:pt-4 last:pb-0">
                           <div className="flex items-center justify-between gap-3">
                             <span className="lk-tabular text-xs font-semibold text-[var(--fg)]">
                               规则 #{idx + 1}
@@ -1147,6 +1212,24 @@ export function StorageSettingsPage() {
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
+    const ttlTrimmed = signedTtl.trim();
+    const ttlNum = Number(ttlTrimmed);
+    if (!ttlTrimmed || !Number.isInteger(ttlNum) || ttlNum < 60 || ttlNum > 86400) {
+      setFeedback({ tone: "danger", text: "签名下载 URL 有效期必须是 60–86400 之间的整数（秒）。" });
+      return;
+    }
+    const maxMbTrimmed = maxUploadMb.trim();
+    const maxMbNum = Number(maxMbTrimmed);
+    if (!maxMbTrimmed || !Number.isInteger(maxMbNum) || maxMbNum < 1 || maxMbNum > 10240) {
+      setFeedback({ tone: "danger", text: "单文件最大上传体积必须是 1–10240 之间的整数（MB）。" });
+      return;
+    }
+    const slugLenTrimmed = slugLength.trim();
+    const slugLenNum = Number(slugLenTrimmed);
+    if (!slugLenTrimmed || !Number.isInteger(slugLenNum) || slugLenNum < 6 || slugLenNum > 12) {
+      setFeedback({ tone: "danger", text: "默认随机短码长度必须是 6–12 之间的整数。" });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -1156,11 +1239,11 @@ export function StorageSettingsPage() {
         s3_bucket: s3Bucket.trim(),
         s3_region: s3Region.trim(),
         s3_access_key_id: s3AccessKeyId.trim(),
-        signed_url_ttl_seconds: Number(signedTtl) || 300,
-        max_upload_mb: Number(maxUploadMb) || 500,
+        signed_url_ttl_seconds: ttlNum,
+        max_upload_mb: maxMbNum,
         blocked_extensions: parseListText(blockedExtText).map((ext) => ext.replace(/^\./, "").toLowerCase()),
         default_redirect_code: redirectCode,
-        default_slug_length: Number(slugLength) || 6,
+        default_slug_length: slugLenNum,
         allow_custom_slug: allowCustomSlug,
         enable_burn_after_read: enableBurn,
         enable_smart_routing: enableSmartRouting,
@@ -1301,10 +1384,10 @@ export function StorageSettingsPage() {
                       <div className="adm-split-body">
                         <div className="grid gap-4 sm:grid-cols-2">
                           <Field label="签名下载 URL 有效期（秒）" help="范围 60–86400 秒，推荐 300 秒（当前仅入库保留，尚未接入热路径）。">
-                            {(props) => <TextInput {...props} type="number" min="60" max="86400" disabled={!canEdit} value={signedTtl} onChange={(e) => setSignedTtl(e.target.value)} />}
+                            {(props) => <TextInput {...props} type="number" min="60" max="86400" step="1" disabled={!canEdit} value={signedTtl} onChange={(e) => setSignedTtl(e.target.value)} />}
                           </Field>
                           <Field label="单文件最大上传体积（MB）" help="范围 1–10240 MB（当前仅入库保留，实际限制由套餐与服务默认控制）。">
-                            {(props) => <TextInput {...props} type="number" min="1" max="10240" disabled={!canEdit} value={maxUploadMb} onChange={(e) => setMaxUploadMb(e.target.value)} />}
+                            {(props) => <TextInput {...props} type="number" min="1" max="10240" step="1" disabled={!canEdit} value={maxUploadMb} onChange={(e) => setMaxUploadMb(e.target.value)} />}
                           </Field>
                         </div>
                         <Field label={`禁止上传的扩展名（${blockedExtList.length} 项）`} help="每行一个或用逗号分隔，不区分大小写（无需加点号；当前仅入库保留）。">
@@ -1333,7 +1416,7 @@ export function StorageSettingsPage() {
                             )}
                           </Field>
                           <Field label="默认随机短码长度（6–12）">
-                            {(props) => <TextInput {...props} type="number" min="6" max="12" disabled={!canEdit} value={slugLength} onChange={(e) => setSlugLength(e.target.value)} />}
+                            {(props) => <TextInput {...props} type="number" min="6" max="12" step="1" disabled={!canEdit} value={slugLength} onChange={(e) => setSlugLength(e.target.value)} />}
                           </Field>
                         </div>
                         <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-2">
@@ -2258,14 +2341,32 @@ export function OperationsSettingsPage() {
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
-    const closeDaysNum = Number(autoCloseDays) || 7;
-    const reminderHoursNum = Number(reminderHours) || 0;
-    if (autoCloseEnabled && (closeDaysNum < 1 || closeDaysNum > 90)) {
-      setFeedback({ tone: "danger", text: "超时未回复自动关闭天数需在 1–90 之间。" });
+    const rateLimitTrimmed = rateLimit.trim();
+    const rateLimitNum = Number(rateLimitTrimmed);
+    if (!rateLimitTrimmed || !Number.isInteger(rateLimitNum) || rateLimitNum < 1 || rateLimitNum > 200) {
+      setFeedback({ tone: "danger", text: "工单提交限流必须是 1–200 之间的整数（次 / 10 分钟）。" });
       return;
     }
-    if (reminderEnabled && (reminderHoursNum < 1 || reminderHoursNum > 720)) {
-      setFeedback({ tone: "danger", text: "未回复提醒触发时长需在 1–720 小时之间。" });
+    const closeDaysTrimmed = autoCloseDays.trim();
+    const closeDaysNum = Number(closeDaysTrimmed);
+    if (!closeDaysTrimmed || !Number.isInteger(closeDaysNum) || closeDaysNum < 1 || closeDaysNum > 90) {
+      setFeedback({
+        tone: "danger",
+        text: autoCloseEnabled
+          ? "超时未回复自动关闭天数必须是 1–90 之间的整数。"
+          : "当前自动关闭天数数值越界，请先修正为 1–90 之间的整数后再保存。",
+      });
+      return;
+    }
+    const reminderTrimmed = reminderHours.trim();
+    const reminderHoursNum = Number(reminderTrimmed);
+    if (!reminderTrimmed || !Number.isInteger(reminderHoursNum) || reminderHoursNum < 1 || reminderHoursNum > 720) {
+      setFeedback({
+        tone: "danger",
+        text: reminderEnabled
+          ? "未回复提醒触发时长必须是 1–720 之间的整数（小时）。"
+          : "当前未回复提醒时长数值越界，请先修正为 1–720 之间的整数后再保存。",
+      });
       return;
     }
     if (autoCloseEnabled && reminderEnabled && reminderHoursNum >= closeDaysNum * 24) {
@@ -2275,6 +2376,24 @@ export function OperationsSettingsPage() {
       });
       return;
     }
+    const trashDaysTrimmed = trashDays.trim();
+    const trashDaysNum = Number(trashDaysTrimmed);
+    if (!trashDaysTrimmed || !Number.isInteger(trashDaysNum) || trashDaysNum < 7 || trashDaysNum > 365) {
+      setFeedback({ tone: "danger", text: "回收站留存天数必须是 7–365 之间的整数。" });
+      return;
+    }
+    const analyticsDaysTrimmed = analyticsDays.trim();
+    const analyticsDaysNum = Number(analyticsDaysTrimmed);
+    if (!analyticsDaysTrimmed || !Number.isInteger(analyticsDaysNum) || analyticsDaysNum < 30 || analyticsDaysNum > 3650) {
+      setFeedback({ tone: "danger", text: "访问统计留存天数必须是 30–3650 之间的整数。" });
+      return;
+    }
+    const auditDaysTrimmed = auditDays.trim();
+    const auditDaysNum = Number(auditDaysTrimmed);
+    if (!auditDaysTrimmed || !Number.isInteger(auditDaysNum) || auditDaysNum < 90 || auditDaysNum > 3650) {
+      setFeedback({ tone: "danger", text: "安全审计留存天数必须是 90–3650 之间的整数。" });
+      return;
+    }
     setSaving(true);
     setFeedback(null);
     try {
@@ -2282,20 +2401,20 @@ export function OperationsSettingsPage() {
         method: "PUT",
         body: JSON.stringify({
           tickets_enabled: ticketsEnabled,
-          tickets_rate_limit_per_10m: Number(rateLimit) || 15,
+          tickets_rate_limit_per_10m: rateLimitNum,
           tickets_default_priority: defaultPriority,
           tickets_default_staff_id: defaultStaffId.trim(),
           tickets_auto_close_enabled: autoCloseEnabled,
           tickets_auto_close_days: closeDaysNum,
           tickets_reminder_enabled: reminderEnabled,
-          tickets_reminder_hours: reminderHoursNum || (closeDaysNum === 1 ? 12 : 48),
+          tickets_reminder_hours: reminderHoursNum,
           tickets_notify_created: notifyCreated,
           tickets_notify_replied: notifyReplied,
           tickets_notify_resolved: notifyResolved,
           tickets_notify_auto_closed: notifyAutoClosed,
-          trash_retention_days: Number(trashDays) || 30,
-          analytics_retention_days: Number(analyticsDays) || 365,
-          audit_retention_days: Number(auditDays) || 1095,
+          trash_retention_days: trashDaysNum,
+          analytics_retention_days: analyticsDaysNum,
+          audit_retention_days: auditDaysNum,
         }),
       });
       await query.refetch();
@@ -2392,11 +2511,11 @@ export function OperationsSettingsPage() {
                     </div>
 
                     <div className="grid gap-4 sm:grid-cols-2">
-                      <Field label="超时未回复自动关闭（天，1–90）" help="默认 7 天；关闭上方开关时仅保存数值不自动执行。">
-                        {(props) => <TextInput {...props} type="number" min="1" max="90" disabled={!canEdit || !autoCloseEnabled} value={autoCloseDays} onChange={(e) => setAutoCloseDays(e.target.value)} />}
+                      <Field label="超时未回复自动关闭（天，1–90）" help="默认 7 天；关闭上方开关时仍可修正留存值，但不会自动执行。">
+                        {(props) => <TextInput {...props} type="number" min="1" max="90" step="1" disabled={!canEdit} value={autoCloseDays} onChange={(e) => setAutoCloseDays(e.target.value)} />}
                       </Field>
                       <Field label="未回复提醒触发时长（小时，1–720）" help="默认 48 小时；同时开启时须小于自动关闭天数 × 24。">
-                        {(props) => <TextInput {...props} type="number" min="1" max="720" disabled={!canEdit || !reminderEnabled} value={reminderHours} onChange={(e) => setReminderHours(e.target.value)} />}
+                        {(props) => <TextInput {...props} type="number" min="1" max="720" step="1" disabled={!canEdit} value={reminderHours} onChange={(e) => setReminderHours(e.target.value)} />}
                       </Field>
                     </div>
                   </div>

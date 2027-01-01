@@ -450,6 +450,7 @@ export function StaffModulePage({
   notice,
   superAdminNotice,
   extraRefundMode = false,
+  supportsReviewOf = false,
   actionSuffix = "/actions",
   supportsDetail = true,
 }: {
@@ -463,6 +464,8 @@ export function StaffModulePage({
   notice?: string;
   superAdminNotice?: string;
   extraRefundMode?: boolean;
+  /** 仅在后端支持 review_of 双人复核字段的模块开启 */
+  supportsReviewOf?: boolean;
   actionSuffix?: "/actions" | "/decisions";
   supportsDetail?: boolean;
 }) {
@@ -501,9 +504,24 @@ export function StaffModulePage({
   const [refundRequestId, setRefundRequestId] = useState<string>(() => createIdempotencyKey());
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [keyword, setKeyword] = useState("");
+  const [debouncedKeyword, setDebouncedKeyword] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [cursorStack, setCursorStack] = useState<string[]>([]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const next = keyword.trim();
+      setDebouncedKeyword((prev) => {
+        if (prev !== next) {
+          setCursor(undefined);
+          setCursorStack([]);
+        }
+        return next;
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [keyword]);
   const [busy, setBusy] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [confirmRefundOpen, setConfirmRefundOpen] = useState(false);
@@ -534,11 +552,12 @@ export function StaffModulePage({
   }, [visibleActions, action]);
 
   const listQuery = useQuery({
-    queryKey: ["staff", role ?? "anon", endpoint, cursor ?? "", stateFilter],
+    queryKey: ["staff", role ?? "anon", endpoint, cursor ?? "", stateFilter, debouncedKeyword],
     queryFn: async () => {
       const qs = new URLSearchParams();
       if (cursor) qs.set("cursor", cursor);
       if (stateFilter) qs.set("state", stateFilter);
+      if (debouncedKeyword) qs.set("q", debouncedKeyword);
       const url = qs.toString() ? `${endpoint}?${qs.toString()}` : endpoint;
       const res = await staffFetch<{ items: Record<string, unknown>[]; next_cursor: string | null }>(url);
       return {
@@ -705,7 +724,9 @@ export function StaffModulePage({
             amount_minor: amount,
             request_id: refundRequestId,
             reason: reason.trim(),
-            ...(!isSuperAdmin && reviewOf.trim() ? { review_of: reviewOf.trim() } : {}),
+            ...(supportsReviewOf && !isSuperAdmin && reviewOf.trim()
+              ? { review_of: reviewOf.trim() }
+              : {}),
           }),
         });
         setRefundAmount("");
@@ -715,7 +736,7 @@ export function StaffModulePage({
           action,
           reason: reason.trim(),
         };
-        if (!isSuperAdmin && reviewOf.trim()) {
+        if (supportsReviewOf && !isSuperAdmin && reviewOf.trim()) {
           body.review_of = reviewOf.trim();
         }
         if (!isSuperAdmin && expectedVersion.trim()) {
@@ -1186,10 +1207,10 @@ export function StaffModulePage({
               <div className="p-8">
                 <EmptyState
                   kind={keyword || stateFilter ? "no-match" : "empty"}
-                  title={keyword ? "当前页内未找到匹配记录" : stateFilter ? "未找到匹配记录" : "当前无记录"}
+                  title={keyword || stateFilter ? "未找到匹配记录" : "当前无记录"}
                   description={
                     keyword
-                      ? "关键词仅过滤当前已加载页数据，未在全库检索；请尝试调整关键词或翻页后重试。"
+                      ? "请尝试调整搜索关键词或清空筛选条件后重试。"
                       : stateFilter
                         ? "请尝试切换其他状态筛选条件。"
                         : "当前筛选条件下暂无记录，有新记录时将自动展示。"
@@ -1486,7 +1507,7 @@ export function StaffModulePage({
                         </Field>
                       ) : null}
 
-                      {!isSuperAdmin ? (
+                      {supportsReviewOf && !isSuperAdmin ? (
                         <Field label="原决策 ID（双人复核时填写）">
                           {(props) => (
                             <TextInput

@@ -81,7 +81,6 @@ export interface SiteNavigationSettings {
   };
   footer: {
     tagline: string;
-    show_status_badge: boolean;
     status_badge_label: string;
     env_note: string;
     copyright_text: string;
@@ -346,7 +345,6 @@ const DEFAULT_DRAFT: SiteNavigationSettings = {
   },
   footer: {
     tagline: "",
-    show_status_badge: false,
     status_badge_label: "服务正常运行",
     env_note: "",
     copyright_text: "",
@@ -384,7 +382,6 @@ function normalizeDraft(raw: SiteNavigationSettings): SiteNavigationSettings {
     },
     footer: {
       tagline: raw.footer?.tagline ?? "",
-      show_status_badge: false,
       status_badge_label: raw.footer?.status_badge_label ?? "服务正常运行",
       env_note: raw.footer?.env_note ?? "",
       copyright_text: raw.footer?.copyright_text ?? "",
@@ -701,7 +698,6 @@ export function SettingsNavigationPage() {
         },
         footer: {
           tagline: draft.footer.tagline.trim(),
-          show_status_badge: false,
           status_badge_label: draft.footer.status_badge_label.trim(),
           env_note: draft.footer.env_note.trim(),
           copyright_text: draft.footer.copyright_text.trim(),

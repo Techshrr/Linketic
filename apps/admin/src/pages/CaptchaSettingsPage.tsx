@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   AsideHeadingSkeleton,
   Button,
+  CaptchaWidget,
   CopyField,
   EmptyState,
   Field,
   PasswordInput,
+  PasswordStrengthMeter,
   Select,
   Skeleton,
   SplitSectionSkeleton,
@@ -22,7 +24,7 @@ import { SettingsLayout } from "../components/SettingsNav";
 import { extractHostname } from "../lib/auditLabels";
 import { getRuntimeConfig } from "../lib/runtimeConfig";
 import { useStaffAuth } from "../lib/staffAuth";
-import { StaffApiError, staffFetch } from "../lib/staffClient";
+import { StaffApiError, ensureStaffCsrf, staffFetch } from "../lib/staffClient";
 
 type CaptchaProvider =
   | "builtin"
@@ -154,7 +156,19 @@ export function CaptchaSettingsPage() {
   const [updatedAt, setUpdatedAt] = useState("");
   const [saving, setSaving] = useState(false);
   const [copiedAllHosts, setCopiedAllHosts] = useState(false);
+  const [testRefreshKey, setTestRefreshKey] = useState(0);
+  const [testReady, setTestReady] = useState(false);
+  const [testProvider, setTestProvider] = useState<string>("");
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
+
+  const getCaptchaHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    try {
+      const token = await ensureStaffCsrf();
+      return token ? { "X-CSRF-Token": token } : {};
+    } catch {
+      return {};
+    }
+  }, []);
 
   const settingsQuery = useQuery({
     queryKey: ["staff", role ?? "anon", "captcha-settings"],
@@ -172,7 +186,7 @@ export function CaptchaSettingsPage() {
           staff_origin?: string;
         };
       }>("/api/v1/staff/settings/general"),
-    enabled: Boolean(staff),
+    enabled: Boolean(staff) && (role === "super_admin" || role === "security"),
     staleTime: 60_000,
     retry: false,
   });
@@ -247,8 +261,17 @@ export function CaptchaSettingsPage() {
       }
       if (key === "recaptcha") {
         entry.recaptcha_mode = d.recaptcha_mode;
-        const scoreNum = Number(d.min_score);
-        if (Number.isFinite(scoreNum) && scoreNum > 0 && scoreNum <= 1) {
+        if (d.recaptcha_mode === "v3") {
+          const scoreRaw = d.min_score.trim();
+          const scoreNum = Number(scoreRaw);
+          if (!scoreRaw || !Number.isFinite(scoreNum) || scoreNum <= 0 || scoreNum > 1) {
+            setSaving(false);
+            setFeedback({
+              tone: "danger",
+              text: "reCAPTCHA v3 最低放行分值必须大于 0 且不超过 1.0（推荐 0.5）。",
+            });
+            return;
+          }
           entry.min_score = scoreNum;
         }
       }
@@ -281,6 +304,8 @@ export function CaptchaSettingsPage() {
       setDrafts(hydrateDrafts(saved));
       setVersion(saved.version);
       setUpdatedAt(saved.updated_at);
+      setTestReady(false);
+      setTestRefreshKey((k) => k + 1);
       setFeedback({
         tone: saved.active_provider === "none" ? "warn" : "ok",
         text:
@@ -652,7 +677,73 @@ export function CaptchaSettingsPage() {
               </div>
             </form>
 
-            {/* 4. 当前配置摘要 */}
+            {/* 4. 测试验证（基于当前已保存生效的服务端配置） */}
+            <div className="adm-section-divider">
+              <div className="adm-split-stack">
+                <section className="adm-split-section">
+                  <div className="adm-split-aside">
+                    <h2 className="adm-split-title">测试验证</h2>
+                    <p className="adm-split-desc">
+                      使用当前已保存生效的验证码配置进行实时测试，避免新配置错误导致管理员无法登录。切换引擎或修改密钥后请先点击「保存配置」。
+                    </p>
+                  </div>
+                  <div className="adm-split-body max-w-md">
+                    {settingsQuery.data?.active_provider === "none" ? (
+                      <p className="text-xs text-[var(--muted)]">
+                        当前已保存的验证引擎为「暂不启用」，无需测试。
+                      </p>
+                    ) : (
+                      <>
+                        {activeProvider !== settingsQuery.data?.active_provider ? (
+                          <Alert tone="warn">
+                            当前表单已切换至其他验证引擎但尚未保存，下方测试仍使用已保存的服务端配置。
+                          </Alert>
+                        ) : null}
+                        <CaptchaWidget
+                          scene="staff_login"
+                          configEndpoint="/staff/auth/captcha/config"
+                          challengeEndpoint="/staff/auth/captcha/challenge"
+                          getHeaders={getCaptchaHeaders}
+                          refreshKey={testRefreshKey}
+                          onConfigLoaded={(cfg) => {
+                            setTestProvider(cfg.provider);
+                            setTestReady(false);
+                          }}
+                          onChange={(_sub, ready) => {
+                            setTestReady(ready);
+                          }}
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <StatusBadge
+                            tone={testReady ? "ok" : "neutral"}
+                            label={
+                              testReady
+                                ? "已生成有效校验凭据"
+                                : testProvider === "none"
+                                  ? "当前未启用"
+                                  : "等待完成验证"
+                            }
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => {
+                              setTestReady(false);
+                              setTestRefreshKey((k) => k + 1);
+                            }}
+                          >
+                            重新加载测试挑战
+                          </Button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </section>
+              </div>
+            </div>
+
+            {/* 5. 当前配置摘要 */}
             <div className="adm-section-divider">
               <div className="adm-split-stack">
                 <section className="adm-split-section">

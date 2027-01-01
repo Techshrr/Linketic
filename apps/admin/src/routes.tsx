@@ -31,6 +31,7 @@ import {
   PageSkeleton,
   PasswordInput,
   Select,
+  Skeleton,
   ThemeToggle,
   type CaptchaSubmission,
   type PageSkeletonVariant,
@@ -479,14 +480,14 @@ function StaffLoginPage() {
               <div className="space-y-4" role="status" aria-label="正在初始化登录环境">
                 <span className="sr-only">正在初始化登录环境…</span>
                 <div className="space-y-1.5">
-                  <div className="h-3.5 w-16 animate-pulse rounded bg-[var(--surface-subtle)]" />
-                  <div className="h-[42px] w-full animate-pulse rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)]" />
+                  <Skeleton width={64} height={14} radius={4} />
+                  <Skeleton width="100%" height={44} radius="var(--radius-control)" />
                 </div>
                 <div className="space-y-1.5">
-                  <div className="h-3.5 w-16 animate-pulse rounded bg-[var(--surface-subtle)]" />
-                  <div className="h-[42px] w-full animate-pulse rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)]" />
+                  <Skeleton width={64} height={14} radius={4} />
+                  <Skeleton width="100%" height={44} radius="var(--radius-control)" />
                 </div>
-                <div className="h-[42px] w-full animate-pulse rounded-[var(--radius-control)] bg-[var(--surface-subtle)]" />
+                <Skeleton width="100%" height={44} radius="var(--radius-control)" />
               </div>
             ) : (
             <form className="space-y-4" onSubmit={handlePasswordLogin} noValidate>
@@ -555,6 +556,28 @@ function StaffLoginPage() {
                 }}
               />
 
+              {captchaConfigStatus === "error" ? (
+                <Alert tone="danger">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span>无法加载安全校验配置，请检查网络或服务状态后重试。</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setCaptchaConfigStatus("loading");
+                        setCaptchaError(undefined);
+                        setCaptchaReady(false);
+                        setCaptchaSub(null);
+                        setCaptchaRefreshKey((k) => k + 1);
+                      }}
+                    >
+                      重试加载校验
+                    </Button>
+                  </div>
+                </Alert>
+              ) : null}
+
               <Button
                 type="submit"
                 variant="primary"
@@ -621,6 +644,49 @@ function StaffLoginPage() {
 }
 
 function NotFoundPage() {
+  const { staff, loading } = useStaffAuth();
+
+  if (loading) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-md items-center justify-center p-6">
+        <div className="w-full space-y-3">
+          <Skeleton width={72} height={14} radius={4} />
+          <Skeleton width="80%" height={24} radius={6} />
+          <Skeleton width="100%" height={40} radius="var(--radius-control)" />
+        </div>
+      </main>
+    );
+  }
+
+  if (!staff) {
+    return (
+      <div className="adm-auth-shell">
+        <div className="adm-auth-grid" aria-hidden="true" />
+        <header className="adm-auth-header">
+          <BrandMark href="/login" suffix="平台运营后台" />
+          <ThemeToggle />
+        </header>
+        <main className="relative z-10 flex flex-1 items-center justify-center p-4 sm:p-8">
+          <section className="adm-auth-card max-w-[448px] space-y-4 p-6 sm:p-8">
+            <p className="lk-mono text-xs text-[var(--muted)]">404</p>
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--fg)]">
+              页面不存在
+            </h1>
+            <p className="text-[13px] leading-relaxed text-[var(--muted)]">
+              未找到请求的页面地址，请确认访问路径是否正确或先登录员工账号。
+            </p>
+            <Link
+              to="/login"
+              className="lk-btn lk-btn-primary inline-flex whitespace-nowrap no-underline"
+            >
+              前往登录
+            </Link>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <AdminShell title="页面不存在" subtitle="无法找到该页面">
       <div className="flex flex-col items-start gap-4 py-12">
@@ -747,6 +813,7 @@ const resourcesRoute = createRoute({
         endpoint="/api/v1/staff/resources"
         requiredRoles={["review", "security"]}
         actionRoles={["review", "security"]}
+        supportsReviewOf
         actions={[
           { value: "suspend", label: "限制 / 暂停分发", tone: "danger" },
           { value: "restore", label: "恢复分发（保留原暂停态）" },
