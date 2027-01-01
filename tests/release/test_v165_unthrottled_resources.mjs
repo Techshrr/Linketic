@@ -139,8 +139,9 @@ function parsePgBytesMB(pgSettingStr) {
 test("ops/docker/entrypoint.sh: 支持角色专属 *_GOMEMLIMIT、空值自动 unset 且零 CRLF", () => {
   const raw = fs.readFileSync(ENTRYPOINT_SH, "utf8");
   assert.equal(raw.includes("\r"), false, "entrypoint.sh 必须保持纯 LF");
-  assert.match(raw, /core-api\) _lk_role_gomemlimit="\$\{CORE_API_GOMEMLIMIT:-\}" ;;/);
-  assert.match(raw, /elif \[\[ -z "\$\{GOMEMLIMIT:-\}" \]\]; then\n  unset GOMEMLIMIT\nfi/);
+  assert.equal((raw.match(/^case "\$\{ROLE\}" in$/gm) || []).length, 1, "顶部不得重复出现 case \"${ROLE}\" in 以免干扰函数截取");
+  assert.match(raw, /core-api\) role_mem="\$\{CORE_API_GOMEMLIMIT:-\}" ;;/);
+  assert.match(raw, /elif \[\[ -z "\$\{GOMEMLIMIT:-\}" \]\]; then\n    unset GOMEMLIMIT\n  fi/);
   const bash = findBash();
   if (bash) {
     const res = spawnSync(bash, ["-n", ENTRYPOINT_SH], { encoding: "utf8" });

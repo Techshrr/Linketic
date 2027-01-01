@@ -3,26 +3,11 @@ set -euo pipefail
 
 # Linketic 统一容器入口脚本（支持角色：core-api|edge-router|worker|analytics-worker|init|gateway|cli）
 export LINKETIC_DEPLOY_MODE="docker"
+
 ROLE="${1:-core-api}"
 if [[ $# -gt 0 ]]; then
   shift
 fi
-
-# 支持通过 env_file 中的角色专属变量设置 Go 软内存上限，避免 Compose 空默认键覆盖 env_file；未设置时 unset 保持零硬锁
-_lk_role_gomemlimit=""
-case "${ROLE}" in
-  core-api) _lk_role_gomemlimit="${CORE_API_GOMEMLIMIT:-}" ;;
-  edge-router) _lk_role_gomemlimit="${EDGE_ROUTER_GOMEMLIMIT:-}" ;;
-  worker) _lk_role_gomemlimit="${WORKER_GOMEMLIMIT:-}" ;;
-  analytics-worker) _lk_role_gomemlimit="${ANALYTICS_WORKER_GOMEMLIMIT:-}" ;;
-  gateway) _lk_role_gomemlimit="${GATEWAY_GOMEMLIMIT:-}" ;;
-esac
-if [[ -n "${_lk_role_gomemlimit}" ]]; then
-  export GOMEMLIMIT="${_lk_role_gomemlimit}"
-elif [[ -z "${GOMEMLIMIT:-}" ]]; then
-  unset GOMEMLIMIT
-fi
-unset _lk_role_gomemlimit
 
 STATIC_SRC="${LINKETIC_STATIC_SRC:-/app/static-src}"
 STATIC_OUT="${LINKETIC_STATIC_DIR:-/var/lib/linketic/static}"
@@ -789,23 +774,46 @@ run_init() {
   fi
 }
 
+apply_role_gomemlimit() {
+  local role_val="$1"
+  local role_mem=""
+  case "${role_val}" in
+    core-api) role_mem="${CORE_API_GOMEMLIMIT:-}" ;;
+    edge-router) role_mem="${EDGE_ROUTER_GOMEMLIMIT:-}" ;;
+    worker) role_mem="${WORKER_GOMEMLIMIT:-}" ;;
+    analytics-worker) role_mem="${ANALYTICS_WORKER_GOMEMLIMIT:-}" ;;
+    gateway) role_mem="${GATEWAY_GOMEMLIMIT:-}" ;;
+  esac
+  if [[ -n "${role_mem}" ]]; then
+    export GOMEMLIMIT="${role_mem}"
+  elif [[ -z "${GOMEMLIMIT:-}" ]]; then
+    unset GOMEMLIMIT
+  fi
+}
+
 case "${ROLE}" in
   core-api)
+    apply_role_gomemlimit "${ROLE}"
     exec /app/bin/core-api "$@"
     ;;
   edge-router)
+    apply_role_gomemlimit "${ROLE}"
     exec /app/bin/edge-router "$@"
     ;;
   worker)
+    apply_role_gomemlimit "${ROLE}"
     exec /app/bin/worker "$@"
     ;;
   analytics-worker)
+    apply_role_gomemlimit "${ROLE}"
     exec /app/bin/analytics-worker "$@"
     ;;
   init)
+    apply_role_gomemlimit "${ROLE}"
     run_init "$@"
     ;;
   gateway)
+    apply_role_gomemlimit "${ROLE}"
     if static_site_is_current; then
       log "检测到共享静态目录已与当前域名及版本一致，跳过重复渲染"
     else
