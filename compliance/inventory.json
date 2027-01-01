@@ -5,14 +5,14 @@
     "pnpm-lock.yaml": "f70e021541b4266d18af5fdd687e8794c5e6fa736032035d90e62067e8b18923",
     "pnpm-workspace.yaml": "08d75840c97ab0e72d1d9b5b84a17e47a2e06cb159a5fbec5ee0a6a56682dad7",
     "package.json": "ffb8fba86b31c84d8cc0172a6e7f5243519a761c99a838e3e829aed5a757d49a",
-    "ops/docker/Dockerfile": "f2039e343bcf364a5bf50ae01db095ba54849ae43826c6982e39227d377f1342",
-    "ops/docker/base/docker-compose.base.yml": "8d236e8ab82787fc0b6e00bbe997fd7496ea26902b47bffa2c46b74525879a7d",
+    "ops/docker/Dockerfile": "f699149d7b2052e817c19bea15ea9be030f5a6cb0fc53293ed0690ef19e323df",
+    "ops/docker/base/docker-compose.base.yml": "756b5551de5b20f7323d60f3464337825f5e4d7fba73516f8133b67abe0e48b5",
     "docker-compose.yml": "9bd3dfb65f9377e4cd0b7bc32a3babeff7e10338d3c193c368bb661905c12491",
     "apps/admin/package.json": "2ce95c24c9b97d4560f014777058e4eb9c8ded4209c32630266299d5c4d68a73",
     "apps/dashboard/package.json": "c742fc4051f0962e8e983b7641452b21858b3469c7225ffd630ab4c448c9e35e",
     "apps/web/package.json": "ce13618fa32df6ff38f89adddcf1292ee1ab80d8754d1439d324aa0abe1d9392",
     "packages/api-client/package.json": "02547285016a5066fb17a35ab0dd04c3fc7bc8dbc10ce682f7f2e46426e9ea42",
-    "packages/ui/package.json": "046a5861d92ee5f34f131500ff9eb9919be416020b3850c8667b7f56e6a93faa"
+    "packages/ui/package.json": "808668b834dd2a5331847d261f95ac39fdc1bf95f06db1a5f6140bc29b97808f"
   },
   "outputs": {
     "components.tsv": "ce9e316f46a579db9b827dcf7200a44825fdd8df272ce3a340a776221e9dab9a",
