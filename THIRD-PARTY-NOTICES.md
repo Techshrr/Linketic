@@ -24,7 +24,7 @@
   - 已核验 `v1.6.0` 正式制品（Release `v1.6.0`，Tag 指向 `f4de48ad3d26266ad90a2daeb7016cd8e2cad0ae`）：原生包 `linketic-v1.6.0-linux-amd64.tar.gz`、Docker 编排包 `linketic-v1.6.0-docker-bundle.tar.gz` 与 Docker 应用镜像内 `/app/rights` 各自随附 `11/11` 份权利/合规文件且与源码一致；原生二进制与 Docker 应用镜像的 `go version -m` 模块并集各自与 `compliance/components.tsv` 完全一致（`32/32`）。此项为 `v1.6.0` 历史核验记录。
   - 已核验 `v1.6.1` 正式制品（Release `v1.6.1`，Tag 指向 `30321241c8bfff0700398707a684a7d1d5f777eb`）：原生包 `linketic-v1.6.1-linux-amd64.tar.gz`、Docker 编排包 `linketic-v1.6.1-docker-bundle.tar.gz` 与 Docker 应用镜像内 `/app/rights` 各自随附 `11/11` 份权利/合规文件且与源码一致；原生二进制与 Docker 应用镜像的 `go version -m` 模块并集各自与 `compliance/components.tsv` 完全一致（`32/32`）。此项为 `v1.6.1` 历史核验记录。
   - 已核验 `v1.6.2` 历史制品（Release `v1.6.2`，Tag 指向 `679ef00e5ff59cee393aaddabc4a29525150e9f1`）：原生包 `linketic-v1.6.2-linux-amd64.tar.gz`、Docker 编排包 `linketic-v1.6.2-docker-bundle.tar.gz` 与 Docker 应用镜像内 `/app/rights` 各自随附 `11/11` 份权利/合规文件且与源码一致；原生二进制与 Docker 应用镜像的 `go version -m` 模块并集各自与 `compliance/components.tsv` 完全一致（`32/32`）。此项为 `v1.6.2` 历史核验记录。
-  - 本版 `v1.6.3` 无新增第三方依赖，`go.mod`、`go.sum`、`pnpm-lock.yaml` 字节未变（与 `v1.2.7`–`v1.6.2` 字节级一致），`compliance/*` 未改动；最终 `v1.6.3` 制品构建后将重复执行上述 `11/11` 权利文件核验与 `32/32` Go 模块并集复核。
+  - 本版 `v1.6.3` 无新增第三方依赖，`go.mod`、`go.sum`、`pnpm-lock.yaml` 字节未变（与 `v1.2.7`–`v1.6.2` 字节级一致）。因非依赖工程文件（`ops/docker/Dockerfile`、`ops/docker/base/docker-compose.base.yml`、`packages/ui/package.json`）变更，已重新生成 `compliance/inventory.json` 并确认 `components.tsv` 与 `texts-*.txt` 零新增依赖变更；最终 `v1.6.3` 制品构建后将重复执行上述 `11/11` 权利文件核验与 `32/32` Go 模块并集复核。
 - **仍待核验事项与边界说明**：
   - 134 个跨平台可选 npm 依赖包未在当前 Windows x64 样本安装/取样；
   - `clickhouse/clickhouse-server:24.12-alpine` 镜像内层未在本地拉取核查；

@@ -679,7 +679,7 @@ func isInDataExampleTag(line string, start, end int) bool {
 	return false
 }
 
-var reTanstackOriginFallback = regexp.MustCompile(`(?i)window\.origin\s*!==?\s*['"]null['"]\s*\?\s*window\.origin\s*:\s*['"]http://localhost['"]`)
+var reTanstackOriginFallback = regexp.MustCompile("(?i)window\\.origin\\s*!==?\\s*['\"`]null['\"`]\\s*\\?\\s*window\\.origin\\s*:\\s*['\"`]http://localhost['\"`]")
 
 // isAllowedVendorLocalhostFallback 仅放行文件名以 vendor- 开头的 .js/.mjs 分包中
 // @tanstack/router-core 的裸无端口无路径 http://localhost origin 回退字面量。

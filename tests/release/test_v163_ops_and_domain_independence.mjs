@@ -419,7 +419,7 @@ test("build-docker-bundle.mjs: 产出确定性 POSIX 权限（目录与 docker-c
   assert.ok(pyBin, "需要可用 Python 校验 tar 权限位");
   const outDir = path.join(ROOT, "dist", "docker");
   const hadOutDir = fs.existsSync(outDir);
-  const backupOutDir = hadOutDir ? path.join(os.tmpdir(), `lk-dist-docker-bak-${process.pid}`) : null;
+  const backupOutDir = hadOutDir ? path.join(ROOT, "dist", `.docker-bak-${process.pid}`) : null;
   if (hadOutDir) {
     fs.renameSync(outDir, backupOutDir);
   }

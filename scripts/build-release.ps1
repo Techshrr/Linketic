@@ -2,6 +2,7 @@
 # 从根目录 VERSION 读取版本（缺失 VERSION 或 GitCommit 立即报错），
 # 自动核对 db/postgres/*.sql 最高编号与 internal/platform/version.ExpectedSchema 一致，
 # 打包 4 Go 服务 + linketic-cli + 三端静态模板 + product + db + ops + README-站长必读.txt。
+# 用法说明：不传 -ReleaseMode 时默认按候选模式构建；传入 -ReleaseMode（[switch]，无需参数值）时按正式发版模式执行强门禁。
 param(
   [string]$Version = "",
   [string]$Channel = "stable",

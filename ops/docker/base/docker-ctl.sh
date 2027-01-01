@@ -2216,6 +2216,7 @@ cmd_up() {
 
   info "正在启动 Linketic 服务（网关模式=${EFFECTIVE_GATEWAY_MODE}）..."
   if ! dc up -d --remove-orphans; then
+    _dump_init_failure_logs
     if [[ -n "${env_bak}" ]]; then
       restore_env_backup "${env_bak}"
       die "启动服务失败（dc up -d），已自动还原 ${ENV_FILE}（避免配置与运行态分离）"

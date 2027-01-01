@@ -55,6 +55,23 @@ func TestScanResidualsVendorLocalhostAndMixedLine(t *testing.T) {
 	if hits := scanResiduals(vendorPathDir, []string{vendorPathDir}, nil); len(hits) == 0 {
 		t.Fatal("vendor- 中带路径的 http://localhost/api 必须拦截")
 	}
+
+	// 5. Vite 8 / Rolldown 反引号模板字面量正例放行 + 同行混入带端口反引号字面量负例拦截
+	vendorTplDir := t.TempDir()
+	tplOK := filepath.Join(vendorTplDir, "vendor-tanstack-tpl.js")
+	if err := os.WriteFile(tplOK, []byte("origin||=window?.origin&&window.origin!==`null`?window.origin:`http://localhost`;"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hits := scanResiduals(vendorTplDir, []string{vendorTplDir}, defaultSourceHosts); len(hits) != 0 {
+		t.Fatalf("vendor 反引号 localhost origin 回退应放行，实际命中: %v", hits)
+	}
+	tplMixed := filepath.Join(vendorTplDir, "vendor-tanstack-tpl-mixed.js")
+	if err := os.WriteFile(tplMixed, []byte("origin||=window?.origin&&window.origin!==`null`?window.origin:`http://localhost`;const bad=`http://localhost:5173`;"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if hits := scanResiduals(vendorTplDir, []string{vendorTplDir}, defaultSourceHosts); len(hits) != 1 || !strings.Contains(hits[0], "http://localhost:5173") {
+		t.Fatalf("vendor 反引号同行混入 http://localhost:5173 必须拦截，实际命中: %v", hits)
+	}
 }
 
 func TestScanResidualsDataExampleScopedOnlyToTag(t *testing.T) {

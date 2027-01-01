@@ -213,10 +213,20 @@ function psqlExec(containerName, user, db, sql) {
 }
 
 function waitPgReady(containerName, user, db) {
-  for (let i = 0; i < 50; i++) {
-    const r = spawnSync("docker", ["exec", containerName, "pg_isready", "-U", user, "-d", db], { stdio: "ignore" });
-    if (r.status === 0) return;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400);
+  let okStreak = 0;
+  for (let i = 0; i < 80; i++) {
+    const r = spawnSync(
+      "docker",
+      ["exec", containerName, "psql", "-U", user, "-d", db, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", "SELECT 1"],
+      { encoding: "utf8", stdio: "pipe" },
+    );
+    if (r.status === 0 && (r.stdout || "").trim() === "1") {
+      okStreak += 1;
+      if (okStreak >= 2) return;
+    } else {
+      okStreak = 0;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
   }
   throw new Error(`隔离 PG 容器 ${containerName} 未就绪`);
 }
