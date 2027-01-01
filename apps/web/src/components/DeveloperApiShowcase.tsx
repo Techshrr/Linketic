@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Icon, tokenizeCode, type CodeLanguage } from "@linketic/ui";
+import { Icon, tokenizeCode, writeClipboard, type CodeLanguage } from "@linketic/ui";
 
 export interface ApiShowcaseTab {
   id: string;
@@ -21,24 +21,19 @@ export interface DeveloperApiShowcaseProps {
  */
 export function DeveloperApiShowcase({ tabs }: DeveloperApiShowcaseProps) {
   const [activeId, setActiveId] = useState<string>(tabs[0]?.id ?? "");
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{ id: string; ok: boolean } | null>(null);
   const current = tabs.find((item) => item.id === activeId) ?? tabs[0];
   if (!current) return null;
 
   const tokens = tokenizeCode(current.code, current.language);
+  const isCopied = copyFeedback?.id === current.id && copyFeedback.ok;
+  const isCopyFailed = copyFeedback?.id === current.id && !copyFeedback.ok;
 
   const handleCopy = async () => {
-    const text = current.code;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      }
-    } catch {
-      // 无剪贴板权限时仍提供轻提示，避免控制台异常
-    }
-    setCopiedId(current.id);
+    const ok = await writeClipboard(current.code);
+    setCopyFeedback({ id: current.id, ok });
     window.setTimeout(() => {
-      setCopiedId((prev) => (prev === current.id ? null : prev));
+      setCopyFeedback((prev) => (prev?.id === current.id ? null : prev));
     }, 1800);
   };
 
@@ -58,7 +53,7 @@ export function DeveloperApiShowcase({ tabs }: DeveloperApiShowcaseProps) {
               className={`dev-showcase-tab${selected ? " is-active" : ""}`}
               onClick={() => {
                 setActiveId(tab.id);
-                setCopiedId(null);
+                setCopyFeedback(null);
               }}
             >
               <span>{tab.label}</span>
@@ -89,13 +84,13 @@ export function DeveloperApiShowcase({ tabs }: DeveloperApiShowcaseProps) {
           <button
             type="button"
             className="dev-copy-btn"
-            data-copied={copiedId === current.id ? "true" : undefined}
+            data-copied={isCopied ? "true" : isCopyFailed ? "false" : undefined}
             onClick={() => {
               void handleCopy();
             }}
           >
-            <Icon name={copiedId === current.id ? "copied" : "copy"} size={13} />
-            <span>{copiedId === current.id ? "已复制" : "复制"}</span>
+            <Icon name={isCopied ? "copied" : isCopyFailed ? "warning" : "copy"} size={13} />
+            <span>{isCopied ? "已复制" : isCopyFailed ? "复制失败" : "复制"}</span>
           </button>
         </div>
 
@@ -114,7 +109,13 @@ export function DeveloperApiShowcase({ tabs }: DeveloperApiShowcaseProps) {
         </pre>
 
         <div className="dev-terminal-foot" aria-live="polite">
-          <span>{copiedId === current.id ? "已复制到剪贴板（占位参数请在本地替换为实际值）。" : current.note}</span>
+          <span>
+            {isCopied
+              ? "已复制到剪贴板（占位参数请在本地替换为实际值）。"
+              : isCopyFailed
+                ? "复制失败，请手动选中复制。"
+                : current.note}
+          </span>
         </div>
       </section>
     </div>

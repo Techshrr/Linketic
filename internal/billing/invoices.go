@@ -608,6 +608,11 @@ func (s *Service) HandlePayInvoice(w http.ResponseWriter, r *http.Request) {
 			mode = "recurring"
 		}
 	}
+	// AT-056：alipay/wechat_pay 仅限一次性 prepaid，严禁切换支付方式用于 recurring 订阅账单
+	if mode == "recurring" && method != "card" {
+		httpx.WriteProblem(w, r, http.StatusUnprocessableEntity, "invalid_mode", "该支付方式不支持自动续费", "支付宝与微信支付仅支持一次性预付周期，请改用银行卡支付该自动续费账单。", nil)
+		return
+	}
 
 	remaining := amount - creditApplied
 	if remaining < 0 {

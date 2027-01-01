@@ -161,6 +161,7 @@ export {
   type ResolveThemeInput,
   type ResolvedThemeState,
   type SiteAppearancePolicy,
+  type ThemeChangeSource,
   type ThemePreference,
   type ThemeResolutionSource,
   type ThemeScope,
@@ -196,6 +197,8 @@ export {
 
 export {
   CaptchaWidget,
+  fetchCaptchaConfig,
+  type CaptchaPrefetchedConfig,
   type CaptchaProviderType,
   type CaptchaScene,
   type CaptchaSubmission,

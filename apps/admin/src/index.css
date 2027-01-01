@@ -212,9 +212,7 @@
     justify-content: space-between;
     gap: var(--s3);
     padding: 0 28px;
-    background: color-mix(in srgb, var(--shell-panel-bg) 90%, transparent);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: var(--shell-panel-bg);
     border-bottom: 1px solid var(--line);
     border-top-left-radius: var(--shell-panel-radius);
     border-top-right-radius: var(--shell-panel-radius);
@@ -1155,9 +1153,7 @@
     align-items: center;
     justify-content: space-between;
     padding: 0 var(--s6);
-    background: color-mix(in srgb, var(--shell-bg) 82%, transparent);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: var(--surface);
     border-bottom: 1px solid var(--line);
   }
 

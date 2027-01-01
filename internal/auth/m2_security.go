@@ -182,7 +182,7 @@ func (s *Service) HandleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.Captcha != nil {
 		if err := s.Captcha.Verify(r.Context(), captcha.SceneForgotPassword, input.Captcha, httpapi.ClientIP(r)); err != nil {
-			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"captcha": err.Error()})
+			s.writeCaptchaError(w, r, err)
 			return
 		}
 	}
@@ -257,9 +257,17 @@ type ResetPasswordInput struct {
 
 // HandleResetPassword 处理 POST /api/v1/auth/password/reset（递增 auth_epoch 撤销全部会话，保留 MFA，AT-014）。
 func (s *Service) HandleResetPassword(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "reset_pw_ip", clientIPKey(r), 20, 5*time.Minute) {
+		return
+	}
 	var input ResetPasswordInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
 		httpapi.WriteBadRequest(w, r, "重置密码参数无效。", nil)
+		return
+	}
+	rawToken := strings.TrimSpace(input.Token)
+	if rawToken == "" {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "重置链接已失效", "该链接无效、已使用或已过期，请重新申请。", nil)
 		return
 	}
 	minPwLen := password.DefaultMinPasswordLen
@@ -273,12 +281,27 @@ func (s *Service) HandleResetPassword(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
 		return
 	}
+	// 先轻量校验重置令牌有效性，再执行高成本 Argon2id 哈希，防止随机 token CPU DoS。
+	digest := crypto.SHA256Bytes([]byte(rawToken))
+	var tokValid bool
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT EXISTS(
+			SELECT 1 FROM action_tokens
+			WHERE digest = $1 AND purpose = 'reset_password' AND used_at IS NULL AND expires_at > now()
+		)
+	`, digest).Scan(&tokValid); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if !tokValid {
+		httpx.WriteProblem(w, r, http.StatusGone, "ticket_expired", "重置链接已失效", "该链接无效、已使用或已过期，请重新申请。", nil)
+		return
+	}
 	pwHash, err := password.HashWithMin(input.Password, minPwLen)
 	if err != nil {
 		httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"password": err.Error()})
 		return
 	}
-	digest := crypto.SHA256Bytes([]byte(strings.TrimSpace(input.Token)))
 	errExpired := errors.New("ticket_expired")
 	reqID := logx.RequestIDFromContext(r.Context())
 	if reqID == "" {
@@ -404,7 +427,18 @@ func (s *Service) HandleStepUp(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteUnauthorized(w, r, "动态口令无效或已使用，请重试。")
 			return
 		}
-		_, _ = s.Pool.Exec(r.Context(), `UPDATE mfa_factors SET last_step = $2 WHERE id = $1`, factorID, step)
+		tag, err := s.Pool.Exec(r.Context(), `
+			UPDATE mfa_factors SET last_step = $2
+			WHERE id = $1 AND (last_step IS NULL OR last_step < $2)
+		`, factorID, step)
+		if err != nil {
+			httpapi.WriteInternal(w, r)
+			return
+		}
+		if tag.RowsAffected() != 1 {
+			httpapi.WriteUnauthorized(w, r, "动态口令无效或已使用，请重试。")
+			return
+		}
 	default:
 		httpapi.WriteBadRequest(w, r, "不支持的再验证方式。", nil)
 		return
@@ -707,6 +741,10 @@ func (s *Service) HandleUnlinkIdentity(w http.ResponseWriter, r *http.Request) {
 	errLast := errors.New("last_credential")
 	errNotFound := errors.New("not_found")
 	txErr := tx.WithTx(r.Context(), s.Pool, func(pgtx pgx.Tx) error {
+		var locked int
+		if err := pgtx.QueryRow(r.Context(), `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, p.UserID).Scan(&locked); err != nil {
+			return err
+		}
 		total, err := s.countPrimaryCredentials(r.Context(), pgtx, p.UserID)
 		if err != nil {
 			return err

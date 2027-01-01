@@ -297,11 +297,18 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
         text: `已提交批量${label}（共 ${ids.length} 项）。`,
       });
       clear();
-      // 短暂轮询作业完成态并刷新列表
-      window.setTimeout(() => {
+      // 受控有限次轮询作业完成态并刷新列表
+      let attempts = 0;
+      const maxAttempts = 10;
+      const pollBatch = () => {
+        attempts += 1;
         void getWorkspaceJob(wid, job.id)
           .then((latest) => {
-            if (latest.state === "succeeded" || latest.state === "failed") {
+            if (
+              latest.state === "succeeded" ||
+              latest.state === "failed" ||
+              latest.state === "cancelled"
+            ) {
               setBatchNotice({
                 tone: latest.state === "succeeded" ? "ok" : "warn",
                 text:
@@ -309,11 +316,28 @@ export function WorkspaceResourcesPage({ mode = "all" }: WorkspaceResourcesPageP
                     ? `批量${label}已完成。`
                     : `批量${label}未全部完成（${formatJobStateZh(latest.state)}）。`,
               });
+              void resourcesQuery.refetch();
+              return;
             }
+            if (attempts >= maxAttempts) {
+              setBatchNotice({
+                tone: "warn",
+                text: `批量${label}仍在后台处理中（${formatJobStateZh(latest.state)}），请稍后刷新查看最新状态。`,
+              });
+              void resourcesQuery.refetch();
+              return;
+            }
+            window.setTimeout(pollBatch, 1000);
           })
-          .catch(() => null)
-          .finally(() => void resourcesQuery.refetch());
-      }, 900);
+          .catch(() => {
+            setBatchNotice({
+              tone: "warn",
+              text: `批量${label}已提交，但暂时无法同步任务进度，请稍后刷新列表查看最新状态。`,
+            });
+            void resourcesQuery.refetch();
+          });
+      };
+      window.setTimeout(pollBatch, 900);
     } catch (err) {
       setBatchNotice({ tone: "danger", text: formatApiError(err) });
     } finally {

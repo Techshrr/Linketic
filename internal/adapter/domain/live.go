@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
@@ -110,29 +111,8 @@ func (c *CloudflareProvider) VerifyAndIssue(ctx context.Context, req VerifyReque
 		}, nil
 	}
 
-	// 调用 Cloudflare Custom Hostnames API 创建/查询状态
-	body, _ := json.Marshal(map[string]any{
-		"hostname": host,
-		"ssl": map[string]any{
-			"method": "txt",
-			"type":   "dv",
-		},
-	})
+	// 先查询已有 Custom Hostname（避免 issuing 状态复查时直接 POST 撞 duplicate/409）
 	endpoint := fmt.Sprintf("%s/zones/%s/custom_hostnames", c.BaseURL, c.ZoneID)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return VerifyResult{State: "failed", ReasonCode: "provider_error", Message: "构造 Cloudflare 请求失败", Retryable: true}, err
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.APIToken)
-	httpReq.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.HTTPClient.Do(httpReq)
-	if err != nil {
-		return VerifyResult{State: "failed", ReasonCode: "provider_error", Message: "Cloudflare API 请求失败", Retryable: true}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-
 	var cfRes struct {
 		Success bool `json:"success"`
 		Result  struct {
@@ -146,21 +126,74 @@ func (c *CloudflareProvider) VerifyAndIssue(ctx context.Context, req VerifyReque
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	_ = json.Unmarshal(respBody, &cfRes)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !cfRes.Success {
-		msg := "Cloudflare Custom Hostname 创建或查询失败"
-		if len(cfRes.Errors) > 0 && cfRes.Errors[0].Message != "" {
-			msg = cfRes.Errors[0].Message
+	foundExisting := false
+	getURL := endpoint + "?hostname=" + url.QueryEscape(host)
+	if getReq, gErr := http.NewRequestWithContext(ctx, http.MethodGet, getURL, nil); gErr == nil {
+		getReq.Header.Set("Authorization", "Bearer "+c.APIToken)
+		if getResp, doErr := c.HTTPClient.Do(getReq); doErr == nil {
+			getBody, _ := io.ReadAll(io.LimitReader(getResp.Body, 64*1024))
+			_ = getResp.Body.Close()
+			if getResp.StatusCode >= 200 && getResp.StatusCode < 300 {
+				var listRes struct {
+					Success bool `json:"success"`
+					Result  []struct {
+						ID       string `json:"id"`
+						Hostname string `json:"hostname"`
+						Status   string `json:"status"`
+						SSL      struct {
+							Status string `json:"status"`
+						} `json:"ssl"`
+					} `json:"result"`
+				}
+				if json.Unmarshal(getBody, &listRes) == nil && listRes.Success {
+					for _, item := range listRes.Result {
+						if strings.EqualFold(strings.TrimSpace(item.Hostname), host) {
+							cfRes.Success = true
+							cfRes.Result.ID = item.ID
+							cfRes.Result.Status = item.Status
+							cfRes.Result.SSL.Status = item.SSL.Status
+							foundExisting = true
+							break
+						}
+					}
+				}
+			}
 		}
-		return VerifyResult{
-			State:       "failed",
-			ReasonCode:  "provider_error",
-			Message:     msg,
-			OwnershipOK: true,
-			RoutingOK:   true,
-			Retryable:   true,
-			Details:     map[string]any{"provider": "cloudflare", "http_status": resp.StatusCode},
-		}, fmt.Errorf("cloudflare status=%d", resp.StatusCode)
+	}
+
+	if !foundExisting {
+		body, _ := json.Marshal(map[string]any{
+			"hostname": host,
+			"ssl": map[string]any{
+				"method": "txt",
+				"type":   "dv",
+			},
+		})
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return VerifyResult{State: "failed", ReasonCode: "provider_error", Message: "构造 Cloudflare 请求失败", Retryable: true}, err
+		}
+		httpReq.Header.Set("Authorization", "Bearer "+c.APIToken)
+		httpReq.Header.Set("Content-Type", "application/json")
+
+		resp, err := c.HTTPClient.Do(httpReq)
+		if err != nil {
+			return VerifyResult{State: "failed", ReasonCode: "provider_error", Message: "Cloudflare API 请求失败", Retryable: true}, err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		_ = json.Unmarshal(respBody, &cfRes)
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 || !cfRes.Success {
+			return VerifyResult{
+				State:       "failed",
+				ReasonCode:  "provider_error",
+				Message:     "Cloudflare 自定义主机名创建或查询失败，请稍后重试。",
+				OwnershipOK: true,
+				RoutingOK:   true,
+				Retryable:   true,
+				Details:     map[string]any{"provider": "cloudflare", "http_status": resp.StatusCode},
+			}, fmt.Errorf("cloudflare status=%d", resp.StatusCode)
+		}
 	}
 
 	if strings.EqualFold(cfRes.Result.Status, "active") && strings.EqualFold(cfRes.Result.SSL.Status, "active") {
@@ -346,7 +379,7 @@ func parseValidPublicIPs(addrs []net.IPAddr) map[netip.Addr]struct{} {
 			continue
 		}
 		addr = addr.Unmap()
-		if !addr.IsValid() || addr.IsUnspecified() || addr.IsLoopback() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+		if !addr.IsValid() || addr.IsUnspecified() || addr.IsLoopback() || addr.IsPrivate() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
 			continue
 		}
 		out[addr] = struct{}{}

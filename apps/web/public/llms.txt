@@ -28,12 +28,12 @@
 
 ## 定价与开发者入口
 
-- [定价与配额](https://www.linketic.com/pricing)：Free、Lite、Pro、Business 与 Enterprise 沙箱草案方案（以最终开售公告为准）。
+- [定价与配额](https://www.linketic.com/pricing)：Free、Lite、Pro、Business 与 Enterprise 订阅档位与配额说明（实际价格与优惠以定价页实时显示为准）。
 - [开发者与 API](https://www.linketic.com/developers)：基于 OpenAPI 3.1 契约的快速开始与合成请求示例。
 - [API 文档与规范](https://www.linketic.com/docs)：鉴权、CSRF、幂等键、强 ETag 乐观锁、游标分页、错误码与限流说明。
 - [帮助中心](https://www.linketic.com/help)：短链规则、安全审核、账号与登录 FAQ 及服务工单引导。
 - [举报不当内容](https://www.linketic.com/abuse)：免登录举报钓鱼、恶意软件或侵权链接，凭一次性回执编号查询进度。
-- [服务状态](https://www.linketic.com/status)：透明状态页（无监控源时仅显示未知，不虚构可用率）。
+- [服务状态](https://www.linketic.com/status)：实时公开服务状态与事件公告页面。
 - [更新日志](https://www.linketic.com/changelog)：真实工程里程碑记录。
 - [联系方式](https://www.linketic.com/contact)：支持、工单与合规渠道说明。
 

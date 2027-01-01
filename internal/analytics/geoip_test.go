@@ -6,8 +6,9 @@ import (
 )
 
 func TestResolveGeoFromRequestPriorityAndFallback(t *testing.T) {
-	// 1. CF 头优先且中国省份归一化为中文
+	// 1. 受信反代下 CF 头优先且中国省份归一化为中文
 	r1 := httptest.NewRequest("GET", "http://go.test/abc", nil)
+	r1.RemoteAddr = "127.0.0.1:40000"
 	r1.Header.Set("CF-IPCountry", "CN")
 	r1.Header.Set("CF-Region", "Guangdong")
 	r1.Header.Set("CF-IPCity", "Shenzhen")
@@ -16,8 +17,18 @@ func TestResolveGeoFromRequestPriorityAndFallback(t *testing.T) {
 		t.Fatalf("CF 头解析异常: %+v", g1)
 	}
 
-	// 2. X-Vercel-IP-* 与 X-Geo-* 兼容
+	// 1b. 非受信公网直连请求必须忽略客户端伪造 Geo 头
+	rPub := httptest.NewRequest("GET", "http://go.test/abc", nil)
+	rPub.RemoteAddr = "198.51.100.7:12345"
+	rPub.Header.Set("CF-IPCountry", "JP")
+	gPub := ResolveGeoFromRequest(rPub, "114.80.10.20")
+	if gPub.Country != "CN" || gPub.Region != "上海" {
+		t.Fatalf("公网直连应忽略伪造 Geo 头并回落 IP CIDR: %+v", gPub)
+	}
+
+	// 2. 受信反代下 X-Vercel-IP-* 与 X-Geo-* 兼容
 	r2 := httptest.NewRequest("GET", "http://go.test/abc", nil)
+	r2.RemoteAddr = "10.0.0.2:40000"
 	r2.Header.Set("X-Vercel-IP-Country", "JP")
 	r2.Header.Set("X-Vercel-IP-City", "Tokyo")
 	g2 := ResolveGeoFromRequest(r2, "127.0.0.1")

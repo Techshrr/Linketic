@@ -83,13 +83,36 @@ redact() {
 read_env_key() {
   local file="$1" key="$2"
   [[ -f "$file" ]] || return 0
-  local line
-  line="$(grep -E "^[[:space:]]*${key}=" "$file" | tail -n1 || true)"
-  [[ -z "$line" ]] && return 0
-  local val="${line#*=}"
-  val="${val#\"}" ; val="${val%\"}"
-  val="${val#\'}" ; val="${val%\'}"
-  printf '%s' "$val"
+  local raw line k val first_ch last_ch found=""
+  while IFS= read -r raw || [[ -n "$raw" ]]; do
+    line="${raw%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    if [[ "$line" == export[[:space:]]* ]]; then
+      line="${line#export}"
+      line="${line#"${line%%[![:space:]]*}"}"
+    fi
+    [[ "$line" == *=* ]] || continue
+    k="${line%%=*}"
+    val="${line#*=}"
+    k="${k%"${k##*[![:space:]]}"}"
+    [[ "$k" == "$key" ]] || continue
+    if [[ ${#val} -ge 2 ]]; then
+      first_ch="${val:0:1}"
+      last_ch="${val: -1}"
+      if [[ "$first_ch" == "'" && "$last_ch" == "'" ]]; then
+        val="${val:1:${#val}-2}"
+      elif [[ "$first_ch" == '"' && "$last_ch" == '"' ]]; then
+        val="${val:1:${#val}-2}"
+        val="${val//\\\"/\"}"
+        val="${val//\\\$/\$}"
+        val="${val//\\\`/\`}"
+        val="${val//\\\\/\\}"
+      fi
+    fi
+    found="$val"
+  done < "$file"
+  printf '%s' "$found"
 }
 
 port_in_use() {
@@ -442,13 +465,56 @@ write_initial_env() {
     chmod 0600 "$ENV_FILE" 2>/dev/null || true
     return 0
   fi
-  local session_secret field_key analytics_key cookie_secure="true"
-  session_secret="$(gen_rand_hex)"
-  field_key="$(gen_rand_b64)"
-  analytics_key="$(gen_rand_hex)"
-  if [[ "$ALLOW_TEST_HOSTS" -eq 1 && "$CFG_APP_ENV" != "production" && "${CFG_WEB_ORIGIN,,}" == http://* ]]; then
+  local src="${INPUT_ENV_FILE:-}"
+  local migrate_env_file="${ENV_FILE}.migrate"
+  local session_secret="" field_key="" analytics_key="" cookie_secure="true"
+  local mail_mode="" auth_mode="" threat_mode="" filescan_mode="" billing_mode="" domain_mode=""
+  local s3_public_endpoint="" s3_public_host="" trusted_proxy_cidrs="" clickhouse_http_url=""
+  local allow_real_email="" allow_external_publish="" allow_paid_checkout=""
+  local upgrade_dir="" upgrade_helper_cmd="" upgrade_allow_live_exec=""
+  local input_cookie_secure=""
+  if [[ -n "$src" && -f "$src" ]]; then
+    session_secret="$(read_env_key "$src" SESSION_SECRET)"
+    field_key="$(read_env_key "$src" FIELD_ENCRYPTION_KEY)"
+    analytics_key="$(read_env_key "$src" ANALYTICS_DAILY_KEY)"
+    input_cookie_secure="$(read_env_key "$src" COOKIE_SECURE)"
+    mail_mode="$(read_env_key "$src" MAIL_MODE)"
+    auth_mode="$(read_env_key "$src" AUTH_MODE)"
+    threat_mode="$(read_env_key "$src" THREAT_MODE)"
+    filescan_mode="$(read_env_key "$src" FILESCAN_MODE)"
+    billing_mode="$(read_env_key "$src" BILLING_MODE)"
+    domain_mode="$(read_env_key "$src" DOMAIN_MODE)"
+    s3_public_endpoint="$(read_env_key "$src" S3_PUBLIC_ENDPOINT)"
+    s3_public_host="$(read_env_key "$src" S3_PUBLIC_HOST)"
+    trusted_proxy_cidrs="$(read_env_key "$src" TRUSTED_PROXY_CIDRS)"
+    clickhouse_http_url="$(read_env_key "$src" CLICKHOUSE_HTTP_URL)"
+    allow_real_email="$(read_env_key "$src" ALLOW_REAL_EMAIL)"
+    allow_external_publish="$(read_env_key "$src" ALLOW_EXTERNAL_PUBLISH)"
+    allow_paid_checkout="$(read_env_key "$src" ALLOW_PAID_CHECKOUT)"
+    upgrade_dir="$(read_env_key "$src" UPGRADE_DIR)"
+    upgrade_helper_cmd="$(read_env_key "$src" UPGRADE_HELPER_CMD)"
+    upgrade_allow_live_exec="$(read_env_key "$src" UPGRADE_ALLOW_LIVE_EXEC)"
+  fi
+  [[ -z "$session_secret" ]] && session_secret="$(gen_rand_hex)"
+  [[ -z "$field_key" ]] && field_key="$(gen_rand_b64)"
+  [[ -z "$analytics_key" ]] && analytics_key="$(gen_rand_hex)"
+  if [[ -n "$input_cookie_secure" ]]; then
+    cookie_secure="$input_cookie_secure"
+  elif [[ "$ALLOW_TEST_HOSTS" -eq 1 && "$CFG_APP_ENV" != "production" && "${CFG_WEB_ORIGIN,,}" == http://* ]]; then
     cookie_secure="false"
   fi
+  mail_mode="${mail_mode:-smtp}"
+  auth_mode="${auth_mode:-live}"
+  threat_mode="${threat_mode:-webrisk}"
+  filescan_mode="${filescan_mode:-clamav}"
+  billing_mode="${billing_mode:-stripe}"
+  domain_mode="${domain_mode:-caddy}"
+  trusted_proxy_cidrs="${trusted_proxy_cidrs:-127.0.0.1/32}"
+  allow_real_email="${allow_real_email:-false}"
+  allow_external_publish="${allow_external_publish:-false}"
+  allow_paid_checkout="${allow_paid_checkout:-false}"
+  upgrade_dir="${upgrade_dir:-${DATA_DIR}/upgrade}"
+  upgrade_allow_live_exec="${upgrade_allow_live_exec:-false}"
   umask 077
   cat > "$ENV_FILE" <<EOF
 # Linketic 原生部署配置（0600，严禁提交至 Git 或粘贴至工单/截图）
@@ -463,14 +529,17 @@ SHORT_HOST=${CFG_SHORT_HOST}
 FILE_HOST=${CFG_FILE_HOST:-$CFG_SHORT_HOST}
 SAAS_TARGET=${CFG_SAAS_TARGET:-$CFG_SHORT_HOST}
 COOKIE_SECURE=${cookie_secure}
+TRUSTED_PROXY_CIDRS=${trusted_proxy_cidrs}
 
 POSTGRES_DSN=${CFG_PG_DSN}
-POSTGRES_MIGRATE_DSN=${CFG_PG_MIGRATE_DSN}
 POSTGRES_RUNTIME_ROLE=${CFG_PG_RUNTIME_ROLE}
 REDIS_URL=${CFG_REDIS_URL}
 CLICKHOUSE_DSN=${CFG_CLICKHOUSE_DSN}
+CLICKHOUSE_HTTP_URL=${clickhouse_http_url}
 
 S3_ENDPOINT=${CFG_S3_ENDPOINT}
+S3_PUBLIC_ENDPOINT=${s3_public_endpoint}
+S3_PUBLIC_HOST=${s3_public_host}
 S3_PRIVATE_BUCKET=${CFG_S3_BUCKET}
 S3_REGION=${CFG_S3_REGION}
 S3_ACCESS_KEY_ID=${CFG_S3_AK}
@@ -480,22 +549,75 @@ SESSION_SECRET=${session_secret}
 FIELD_ENCRYPTION_KEY=${field_key}
 ANALYTICS_DAILY_KEY=${analytics_key}
 
-# 默认安全关闭真实外发/支付/发布；配置真实凭据并通过门禁后再逐项开启
-MAIL_MODE=smtp
-ALLOW_REAL_EMAIL=false
-ALLOW_EXTERNAL_PUBLISH=false
-ALLOW_PAID_CHECKOUT=false
-UPGRADE_DIR=${DATA_DIR}/upgrade
+# 适配器模式默认值（production 禁止 fixture/local_fixture/mailpit/mock/fake）；默认安全关闭真实外发/支付/发布
+MAIL_MODE=${mail_mode}
+AUTH_MODE=${auth_mode}
+THREAT_MODE=${threat_mode}
+FILESCAN_MODE=${filescan_mode}
+BILLING_MODE=${billing_mode}
+DOMAIN_MODE=${domain_mode}
+ALLOW_REAL_EMAIL=${allow_real_email}
+ALLOW_EXTERNAL_PUBLISH=${allow_external_publish}
+ALLOW_PAID_CHECKOUT=${allow_paid_checkout}
+UPGRADE_DIR=${upgrade_dir}
 # 非特权 systemd 服务受 ProtectSystem=strict 与 NoNewPrivileges=true 保护，默认不配置直接执行脚本的 UPGRADE_HELPER_CMD；
 # 请站长在 SSH 命令行执行 sudo ${INSTALL_ROOT}/ops/linketicctl upgrade / rollback；仅当部署并验证了独立受控执行器后才按需配置。
-UPGRADE_HELPER_CMD=
-UPGRADE_ALLOW_LIVE_EXEC=false
+UPGRADE_HELPER_CMD=${upgrade_helper_cmd}
+UPGRADE_ALLOW_LIVE_EXEC=${upgrade_allow_live_exec}
 LINKETIC_ROOT=${INSTALL_ROOT}
 LINKETIC_BACKUP_ROOT=${BACKUP_DIR}
 LINKETIC_ENV_FILE=${ENV_FILE}
 EOF
+  if [[ -n "$src" && -f "$src" ]]; then
+    local extra_lines
+    extra_lines="$(awk '
+      BEGIN {
+        skip_list = " APP_ENV LINKETIC_DEPLOY_MODE REGION BRAND_NAME WEB_ORIGIN APP_ORIGIN STAFF_ORIGIN SHORT_HOST FILE_HOST SAAS_TARGET COOKIE_SECURE TRUSTED_PROXY_CIDRS POSTGRES_DSN POSTGRES_MIGRATE_DSN POSTGRES_RUNTIME_ROLE REDIS_URL CLICKHOUSE_DSN CLICKHOUSE_HTTP_URL S3_ENDPOINT S3_PUBLIC_ENDPOINT S3_PUBLIC_HOST S3_PRIVATE_BUCKET S3_REGION S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY SESSION_SECRET FIELD_ENCRYPTION_KEY ANALYTICS_DAILY_KEY MAIL_MODE AUTH_MODE THREAT_MODE FILESCAN_MODE BILLING_MODE DOMAIN_MODE ALLOW_REAL_EMAIL ALLOW_EXTERNAL_PUBLISH ALLOW_PAID_CHECKOUT UPGRADE_DIR UPGRADE_HELPER_CMD UPGRADE_ALLOW_LIVE_EXEC LINKETIC_ROOT LINKETIC_BACKUP_ROOT LINKETIC_ENV_FILE "
+        n = 0
+      }
+      {
+        line = $0
+        sub(/\r$/, "", line)
+        trimmed = line
+        sub(/^[[:space:]]+/, "", trimmed)
+        if (trimmed == "" || substr(trimmed, 1, 1) == "#") next
+        if (trimmed ~ /^export[[:space:]]+/) {
+          sub(/^export[[:space:]]+/, "", trimmed)
+        }
+        eq = index(trimmed, "=")
+        if (eq <= 1) next
+        key = substr(trimmed, 1, eq - 1)
+        sub(/[[:space:]]+$/, "", key)
+        if (key !~ /^[A-Za-z_][A-Za-z0-9_]*$/) next
+        if (index(skip_list, " " key " ") > 0) next
+        val = substr(trimmed, eq + 1)
+        if (!(key in seen)) {
+          order[++n] = key
+          seen[key] = 1
+        }
+        vals[key] = val
+      }
+      END {
+        for (i = 1; i <= n; i++) {
+          k = order[i]
+          printf "%s=%s\n", k, vals[k]
+        }
+      }
+    ' "$src")"
+    if [[ -n "$extra_lines" ]]; then
+      {
+        printf '\n# 从输入 --env-file 透传的附加配置（未丢弃字段）\n'
+        printf '%s\n' "$extra_lines"
+      } >> "$ENV_FILE"
+    fi
+  fi
   chmod 0600 "$ENV_FILE"
-  echo "[生成] 已创建受保护环境文件 ${ENV_FILE}（权限 0600，已生成独立随机密钥）。"
+  if [[ -n "$CFG_PG_MIGRATE_DSN" ]]; then
+    printf 'POSTGRES_MIGRATE_DSN=%s\n' "$CFG_PG_MIGRATE_DSN" > "$migrate_env_file"
+    chmod 0600 "$migrate_env_file"
+    echo "[生成] 已将迁移专用连接拆分写入 ${migrate_env_file}（权限 0600，未写入运行服务共享 .env）。"
+  fi
+  echo "[生成] 已创建受保护环境文件 ${ENV_FILE}（权限 0600，仅生成缺失随机密钥并完整透传输入字段）。"
 }
 
 run_install() {
@@ -571,7 +693,15 @@ run_install() {
     echo "[4/7] 幂等初始化 PostgreSQL 与 ClickHouse..."
     local db_args=(db-init --env-file "$ENV_FILE" --migrations-dir "${INSTALL_ROOT}/db/postgres" --clickhouse-dir "${INSTALL_ROOT}/db/clickhouse" --legal-dir "${INSTALL_ROOT}/product/legal")
     [[ "$SKIP_CLICKHOUSE" -eq 1 ]] && db_args+=(--skip-clickhouse)
-    "${INSTALL_ROOT}/bin/linketic-cli" "${db_args[@]}"
+    local eff_migrate_dsn="$CFG_PG_MIGRATE_DSN"
+    if [[ -z "$eff_migrate_dsn" && -f "${ENV_FILE}.migrate" ]]; then
+      eff_migrate_dsn="$(read_env_key "${ENV_FILE}.migrate" POSTGRES_MIGRATE_DSN)"
+    fi
+    if [[ -n "$eff_migrate_dsn" ]]; then
+      POSTGRES_MIGRATE_DSN="$eff_migrate_dsn" "${INSTALL_ROOT}/bin/linketic-cli" "${db_args[@]}"
+    else
+      "${INSTALL_ROOT}/bin/linketic-cli" "${db_args[@]}"
+    fi
     mark_step "db_init"
   else
     echo "[4/7] 跳过已完成步骤: db_init"
@@ -614,8 +744,12 @@ run_install() {
   fi
   if id "$RUN_USER" >/dev/null 2>&1; then
     chown -R "${RUN_USER}:${RUN_GROUP}" "$DATA_DIR" "$LOG_DIR" "$BACKUP_DIR" 2>/dev/null || true
-    chown "root:${RUN_GROUP}" "$ENV_FILE" 2>/dev/null || true
-    chmod 0640 "$ENV_FILE" 2>/dev/null || true
+    chown "root:root" "$ENV_FILE" 2>/dev/null || true
+    chmod 0600 "$ENV_FILE" 2>/dev/null || true
+    if [[ -f "${ENV_FILE}.migrate" ]]; then
+      chown "root:root" "${ENV_FILE}.migrate" 2>/dev/null || true
+      chmod 0600 "${ENV_FILE}.migrate" 2>/dev/null || true
+    fi
   fi
 
   # 步骤 7：启动并健康验证
@@ -624,8 +758,31 @@ run_install() {
     for svc in linketic-core-api linketic-edge-router linketic-worker linketic-analytics-worker; do
       systemctl enable --now "$svc"
     done
-    sleep 2
+    local health_timeout="${LINKETIC_HEALTH_TIMEOUT_SEC:-35}"
+    if ! [[ "$health_timeout" =~ ^[0-9]+$ ]] || [[ "$health_timeout" -le 0 ]]; then
+      health_timeout=35
+    fi
+    local deadline=$((SECONDS + health_timeout))
+    local ready=0
+    while [[ $SECONDS -lt $deadline ]]; do
+      ready=1
+      if command -v curl >/dev/null 2>&1; then
+        for port in 18080 18081 18082 18083 18084; do
+          if ! curl -fsS "http://127.0.0.1:${port}/livez" >/dev/null 2>&1 || ! curl -fsS "http://127.0.0.1:${port}/readyz" >/dev/null 2>&1; then
+            ready=0; break
+          fi
+        done
+      else
+        ready=0
+      fi
+      [[ "$ready" -eq 1 ]] && break
+      sleep 1
+    done
     "${INSTALL_ROOT}/ops/linketicctl" status || true
+    if [[ "$ready" -ne 1 ]]; then
+      echo "错误：启动后 18080–18084 /livez 与 /readyz 未在 ${health_timeout}s 内全部就绪，请检查 systemctl status 与日志。" >&2
+      return 1
+    fi
   else
     echo "[7/7] 已按 --skip-start 跳过自动启动 systemd 服务。"
   fi

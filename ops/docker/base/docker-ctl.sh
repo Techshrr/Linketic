@@ -1272,10 +1272,93 @@ parse_published_port() {
   return 1
 }
 
+# 已验证的数据库向后兼容回滚窗口清单（每项格式：from:to:说明）。
+# 仅收录经人工核验为纯增量/可空或带默认值且旧版本无破坏性读写的迁移；
+# 可通过环境变量 ROLLBACK_COMPAT_WINDOWS="16:15,15:13" 或同目录 rollback-compat.list 扩展。
+# 注：011/012 暂不纳入默认自动窗口以保持历史 PR#17 R2 越窗拦截回归一致；核验后可按需显式扩展。
+DEFAULT_ROLLBACK_COMPAT_WINDOWS=(
+  "10:9:010 仅新增可空/默认值列与独立表 plan_intents"
+  "13:12:013 仅在 tickets 新增可空生命周期列与部分索引"
+  "14:13:014 新增扩展列/独立表与 trg_invoices_assign_invoice_no 默认触发器"
+  "15:14:015 仅在 refunds/billing_checkout_sessions 新增默认值或可空列"
+)
+
+_lookup_rollback_compat_window() {
+  local cur_schema="$1" img_schema="$2"
+  ROLLBACK_COMPAT_REASON=""
+  ROLLBACK_COMPAT_WINDOWS_SUMMARY=""
+
+  local -a entries=()
+  local item pair reason from_v to_v
+  for item in "${DEFAULT_ROLLBACK_COMPAT_WINDOWS[@]}"; do
+    pair="${item%%:*}:$(printf '%s' "${item#*:}" | cut -d: -f1)"
+    reason="$(printf '%s' "${item}" | cut -d: -f3-)"
+    entries+=("${pair}:${reason}")
+  done
+
+  local compat_file="${ROLLBACK_COMPAT_FILE:-${SCRIPT_DIR}/rollback-compat.list}"
+  if [[ -f "${compat_file}" ]]; then
+    local raw line spec note
+    while IFS= read -r raw || [[ -n "${raw}" ]]; do
+      line="${raw%$'\r'}"
+      line="${line#"${line%%[![:space:]]*}"}"
+      [[ -z "${line}" || "${line}" == \#* ]] && continue
+      spec="${line%%#*}"
+      note=""
+      if [[ "${line}" == *#* ]]; then
+        note="${line#*#}"
+        note="${note#"${note%%[![:space:]]*}"}"
+        note="${note%"${note##*[![:space:]]}"}"
+      fi
+      spec="${spec%"${spec##*[![:space:]]}"}"
+      spec="${spec//->/:}"
+      if ! [[ "${spec}" =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]]; then
+        die "rollback-compat.list 含非法窗口格式：${raw}（要求 from:to 或 from->to）"
+      fi
+      from_v="${spec%%:*}"; to_v="${spec#*:}"
+      if (( 10#${from_v} <= 10#${to_v} )); then
+        die "rollback-compat.list 窗口方向非法：${spec}（要求 from > to）"
+      fi
+      entries+=("${from_v}:${to_v}:${note:-自定义兼容窗口配置（rollback-compat.list）}")
+    done < "${compat_file}"
+  fi
+
+  if [[ -n "${ROLLBACK_COMPAT_WINDOWS:-}" ]]; then
+    local normalized="${ROLLBACK_COMPAT_WINDOWS//,/ }" tok
+    for tok in ${normalized}; do
+      spec="${tok//->/:}"
+      if ! [[ "${spec}" =~ ^[1-9][0-9]*:[1-9][0-9]*$ ]]; then
+        die "ROLLBACK_COMPAT_WINDOWS 含非法窗口格式：${tok}（要求 from:to 或 from->to，逗号或空格分隔）"
+      fi
+      from_v="${spec%%:*}"; to_v="${spec#*:}"
+      if (( 10#${from_v} <= 10#${to_v} )); then
+        die "ROLLBACK_COMPAT_WINDOWS 窗口方向非法：${spec}（要求 from > to）"
+      fi
+      entries+=("${from_v}:${to_v}:显式环境变量 ROLLBACK_COMPAT_WINDOWS 授权")
+    done
+  fi
+
+  local matched=1
+  for item in "${entries[@]}"; do
+    from_v="${item%%:*}"
+    to_v="$(printf '%s' "${item#*:}" | cut -d: -f1)"
+    reason="$(printf '%s' "${item}" | cut -d: -f3-)"
+    if [[ -n "${ROLLBACK_COMPAT_WINDOWS_SUMMARY}" ]]; then
+      ROLLBACK_COMPAT_WINDOWS_SUMMARY+="、"
+    fi
+    ROLLBACK_COMPAT_WINDOWS_SUMMARY+="v${from_v} -> v${to_v}"
+    if (( 10#${cur_schema} == 10#${from_v} && 10#${img_schema} == 10#${to_v} )); then
+      ROLLBACK_COMPAT_REASON="${reason}"
+      matched=0
+    fi
+  done
+  return "${matched}"
+}
+
 # 回滚前置兼容性检查（切换任何配置/容器前执行）：
 # 1. 目标镜像已加载且可读取真实版本与期望 Schema
 # 2. 查询当前数据库实际 goose_db_version
-# 3. 核验是否处于安全向后兼容窗口（已验证：v10 -> v9，因为 010 仅新增可空/默认值列与独立表 plan_intents）
+# 3. 核验是否同版本或命中已验证/显式配置的向后兼容窗口
 check_rollback_compatibility() {
   local old_image="${1:-}"
   [[ -n "${old_image}" ]] || die "请指定要回滚的历史镜像标签"
@@ -1349,9 +1432,9 @@ check_rollback_compatibility() {
     return 0
   fi
 
-  # 已验证的安全向后兼容窗口：v10 -> v9（迁移 010 仅在 privacy_exports 新增带默认值/可空清理列，并新增独立表 plan_intents，不破坏 v9 读写）
-  if (( 10#${cur_schema} == 10 && 10#${img_schema} == 9 )); then
-    info "回滚兼容性检查通过（命中已验证向后兼容窗口 v10 -> v9）：目标镜像=${old_image}（version=${img_ver}，期望 Schema=v9），当前 DB=v10（010 仅新增可空/默认值列与独立表 plan_intents），允许无损回退且不执行破坏性 DDL"
+  # 动态核验已验证或显式配置的向后兼容窗口（避免硬编码单一 v10 -> v9）
+  if _lookup_rollback_compat_window "${cur_schema}" "${img_schema}"; then
+    info "回滚兼容性检查通过（命中已验证向后兼容窗口 v${cur_schema} -> v${img_schema}）：目标镜像=${old_image}（version=${img_ver}，期望 Schema=v${img_schema}），当前 DB=v${cur_schema}（${ROLLBACK_COMPAT_REASON}），允许无损回退且不执行破坏性 DDL"
     return 0
   fi
 
@@ -1367,9 +1450,9 @@ EOF
 
   cat >&2 <<EOF
 [docker-ctl][ERROR] 拒绝回滚：当前数据库 Schema（goose_db_version=v${cur_schema}）超出目标镜像 ${old_image}（version=${img_ver}，期望 Schema=v${img_schema}）的安全向后兼容窗口！
-  - 当前已验证安全向后兼容窗口仅覆盖：v10 -> v9（010 仅新增可空/默认值列与独立表 plan_intents）
-  - 当前数据库 v${cur_schema} -> v${img_schema} 存在未知或破坏性 Schema 差异，直接回切应用镜像可能导致运行错误或数据损坏
-  - 已在任何配置修改与容器切换前中止操作；如需降级，请先暂停写入、使用升级前经 verify-backup 核验的归档人工恢复数据库，再执行镜像切换
+  - 当前已验证安全向后兼容窗口覆盖：${ROLLBACK_COMPAT_WINDOWS_SUMMARY:-无}
+  - 当前数据库 v${cur_schema} -> v${img_schema} 存在未知或未核验的 Schema 差异，直接回切应用镜像可能导致运行错误或数据损坏
+  - 已在任何配置修改与容器切换前中止操作；如需降级，请先暂停写入、使用升级前经 verify-backup 核验的归档人工恢复数据库，再执行镜像切换（若已核验无破坏性 DDL，也可通过 ROLLBACK_COMPAT_WINDOWS="${cur_schema}:${img_schema}" 显式授权）
 EOF
   exit 1
 }
@@ -2661,7 +2744,7 @@ _sync_route_managed_files() {
 _print_local_recovery_hint() {
   local prev_image="$1" env_parent_bak="$2" db_backup_ref="$3"
   cat >&2 <<EOF
-[docker-ctl][ERROR] 恢复与回滚指引（已自动还原 ${ENV_FILE}）：
+[docker-ctl][ERROR] 恢复与回滚指引（已自动还原受管文件与 ${ENV_FILE}）：
   - 原镜像：${prev_image:-未记录}
   - .env 持久备份（0600）：${env_parent_bak:-未生成}
   - 数据库备份：${db_backup_ref:-未记录}
@@ -2670,9 +2753,18 @@ _print_local_recovery_hint() {
 EOF
 }
 
+_rollback_local_apply_failure() {
+  local env_bak="$1" managed_bak_dir="${2:-}"
+  if [[ -n "${managed_bak_dir}" && -d "${managed_bak_dir}" ]]; then
+    _restore_managed_files "${managed_bak_dir}"
+  fi
+  restore_env_backup "${env_bak}"
+  cleanup_local_upgrade_temps
+}
+
 _cmd_upgrade_apply() {
   local new_image="$1" prev_image="$2" env_bak="$3"
-  local restore_on_ready_fail="${4:-0}" env_parent_bak="${5:-}" db_backup_ref="${6:-}" explicit_target_ver="${7:-}"
+  local restore_on_ready_fail="${4:-0}" env_parent_bak="${5:-}" db_backup_ref="${6:-}" explicit_target_ver="${7:-}" managed_bak_dir="${8:-}"
   local target_ver="${explicit_target_ver}"
   if [[ -z "${target_ver}" ]]; then
     target_ver="$(extract_expected_version "${new_image}")"
@@ -2687,33 +2779,33 @@ _cmd_upgrade_apply() {
   info "更新 .env 中的 LINKETIC_IMAGE=${new_image}（已保留可恢复配置副本：${env_bak}，网关模式=${EFFECTIVE_GATEWAY_MODE}）"
   update_env_image "${new_image}"
   if ! dc config -q; then
-    restore_env_backup "${env_bak}"
+    _rollback_local_apply_failure "${env_bak}" "${managed_bak_dir}"
     if (( restore_on_ready_fail == 1 )); then
       _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
     fi
-    die "新编排配置校验失败，已自动恢复原 .env"
+    die "新编排配置校验失败，已自动恢复原受管文件与 .env"
   fi
 
   info "执行幂等初始化并平滑重建应用容器（保留所有数据卷）..."
   if ! dc up -d init; then
-    restore_env_backup "${env_bak}"
-    printf '[docker-ctl][ERROR] 启动 init 失败；已自动还原原 %s（原镜像：%s），请排查后重试。\n' "${ENV_FILE}" "${prev_image}" >&2
+    _rollback_local_apply_failure "${env_bak}" "${managed_bak_dir}"
+    printf '[docker-ctl][ERROR] 启动 init 失败；已自动还原原受管文件与 %s（原镜像：%s），请排查后重试。\n' "${ENV_FILE}" "${prev_image}" >&2
     if (( restore_on_ready_fail == 1 )); then
       _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
     fi
     exit 1
   fi
   if ! ( wait_init_ok ); then
-    restore_env_backup "${env_bak}"
-    printf '[docker-ctl][ERROR] init 未成功退出；已自动还原原 %s（原镜像：%s），请勿视为升级成功。\n' "${ENV_FILE}" "${prev_image}" >&2
+    _rollback_local_apply_failure "${env_bak}" "${managed_bak_dir}"
+    printf '[docker-ctl][ERROR] init 未成功退出；已自动还原原受管文件与 %s（原镜像：%s），请勿视为升级成功。\n' "${ENV_FILE}" "${prev_image}" >&2
     if (( restore_on_ready_fail == 1 )); then
       _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
     fi
     exit 1
   fi
   if ! dc up -d --no-deps core-api edge-router worker analytics-worker gateway; then
-    restore_env_backup "${env_bak}"
-    printf '[docker-ctl][ERROR] 启动业务容器失败；已自动还原原 %s（原镜像：%s），必要时可执行 ./docker-ctl.sh rollback %s\n' "${ENV_FILE}" "${prev_image}" "${prev_image}" >&2
+    _rollback_local_apply_failure "${env_bak}" "${managed_bak_dir}"
+    printf '[docker-ctl][ERROR] 启动业务容器失败；已自动还原原受管文件与 %s（原镜像：%s），必要时可执行 ./docker-ctl.sh rollback %s\n' "${ENV_FILE}" "${prev_image}" "${prev_image}" >&2
     if (( restore_on_ready_fail == 1 )); then
       _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
     fi
@@ -2721,8 +2813,8 @@ _cmd_upgrade_apply() {
   fi
   if ! wait_stack_ready "${target_ver}"; then
     if (( restore_on_ready_fail == 1 )); then
-      restore_env_backup "${env_bak}"
-      printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；已自动还原原 %s（原镜像：%s）\n' "${ENV_FILE}" "${prev_image}" >&2
+      _rollback_local_apply_failure "${env_bak}" "${managed_bak_dir}"
+      printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；已自动还原原受管文件与 %s（原镜像：%s）\n' "${ENV_FILE}" "${prev_image}" >&2
       _print_local_recovery_hint "${prev_image}" "${env_parent_bak}" "${db_backup_ref}"
     else
       printf '[docker-ctl][ERROR] 升级后健康检查或目标版本校验未通过；原配置已保留于 %s（原镜像：%s），可执行 ./docker-ctl.sh rollback %s\n' "${env_bak}" "${prev_image}" "${prev_image}" >&2
@@ -2730,6 +2822,7 @@ _cmd_upgrade_apply() {
     exit 1
   fi
   rm -f "${env_bak}"
+  cleanup_local_upgrade_temps
   info "升级成功并已通过全部健康与版本校验！如需回退可执行：./docker-ctl.sh rollback ${prev_image}"
 }
 
@@ -2922,9 +3015,12 @@ cmd_upgrade_local() {
   fi
   info "镜像加载与版本核验通过：${new_image}（version=${parsed_ver}）"
 
-  # 7. 复用升级切换阶段（任何失败自动还原 .env 并打印恢复/回滚命令）
-  cleanup_local_upgrade_temps
-  _cmd_upgrade_apply "${new_image}" "${prev_image}" "${env_bak}" "1" "${env_parent_bak}" "${db_backup_ref}" "${norm_ver}"
+  # 7. 复用升级切换阶段（仅释放解压临时目录，保留 MANAGED_BAK_TMP 至 _cmd_upgrade_apply 结束，失败时同步还原受管文件与 .env）
+  if [[ -n "${LOCAL_EXTRACT_TMP:-}" && -d "${LOCAL_EXTRACT_TMP}" ]]; then
+    rm -rf "${LOCAL_EXTRACT_TMP}" 2>/dev/null || true
+  fi
+  LOCAL_EXTRACT_TMP=""
+  _cmd_upgrade_apply "${new_image}" "${prev_image}" "${env_bak}" "1" "${env_parent_bak}" "${db_backup_ref}" "${norm_ver}" "${MANAGED_BAK_TMP}"
 }
 
 cmd_rollback() {

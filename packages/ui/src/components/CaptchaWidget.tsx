@@ -32,6 +32,14 @@ export interface CaptchaSubmission {
   gen_time?: string;
 }
 
+export interface CaptchaPrefetchedConfig {
+  provider: CaptchaProviderType;
+  enabled: boolean;
+  siteKey?: string;
+  captchaId?: string;
+  recaptchaMode?: "v2" | "v3";
+}
+
 export interface CaptchaWidgetProps {
   scene: CaptchaScene;
   configEndpoint: string;
@@ -47,6 +55,8 @@ export interface CaptchaWidgetProps {
   shakeKey?: number;
   /** 透传内置验证码输入框 ref 以便外部聚焦 */
   inputRef?: RefObject<HTMLInputElement | null>;
+  /** 可选预拉配置（传入后跳过组件内部重复请求，未确认启用时仍返回 null） */
+  prefetchedConfig?: CaptchaPrefetchedConfig;
   onChange: (submission: CaptchaSubmission | null, ready: boolean) => void;
   onConfigLoaded?: (cfg: { provider: CaptchaProviderType; enabled: boolean }) => void;
   className?: string;
@@ -161,6 +171,61 @@ const VALID_PROVIDERS = new Set<CaptchaProviderType>([
 ]);
 
 const scriptPromises = new Map<string, Promise<void>>();
+const inflightConfigRequests = new Map<string, Promise<ParsedConfig>>();
+
+/** 预拉并去重解析指定场景的安全校验配置（供认证页并行预拉复用） */
+export async function fetchCaptchaConfig(
+  configEndpoint: string,
+  scene: CaptchaScene,
+  options?: { headers?: Record<string, string>; signal?: AbortSignal },
+): Promise<CaptchaPrefetchedConfig> {
+  const reqUrl = appendSceneParam(configEndpoint, scene);
+  const canDedupe = !options?.headers || Object.keys(options.headers).length === 0;
+  let reqPromise = canDedupe ? inflightConfigRequests.get(reqUrl) : undefined;
+  if (!reqPromise) {
+    reqPromise = fetch(reqUrl, {
+      method: "GET",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", ...(options?.headers ?? {}) },
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error("无法获取安全校验配置");
+        }
+        const json: unknown = await res.json();
+        return parseConfigResponse(json, scene);
+      })
+      .finally(() => {
+        if (canDedupe) {
+          inflightConfigRequests.delete(reqUrl);
+        }
+      });
+    if (canDedupe) {
+      inflightConfigRequests.set(reqUrl, reqPromise);
+    }
+  }
+  const signal = options?.signal;
+  if (!signal) {
+    return reqPromise;
+  }
+  if (signal.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+  return new Promise<CaptchaPrefetchedConfig>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    reqPromise!.then(
+      (cfg) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(cfg);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
 
 function loadExternalScript(src: string): Promise<void> {
   if (typeof document === "undefined") {
@@ -289,6 +354,7 @@ export function CaptchaWidget({
   error,
   shakeKey,
   inputRef: externalInputRef,
+  prefetchedConfig,
   onChange,
   onConfigLoaded,
   className,
@@ -359,6 +425,7 @@ export function CaptchaWidget({
   themeRef.current = theme;
 
   const challengeReqSeqRef = useRef(0);
+  const challengeAbortRef = useRef<AbortController | null>(null);
   const hasVerifiedTokenRef = useRef(false);
   const mountedThemeRef = useRef<"light" | "dark">(theme);
   const turnstileWidgetIdRef = useRef<string | null>(null);
@@ -380,9 +447,54 @@ export function CaptchaWidget({
     return () => observer.disconnect();
   }, []);
 
-  // 拉取配置（未确认启用前保持静默，不渲染标题或骨架屏；超时 10s 兜底防止死锁）
+  const hasPrefetchedConfig = prefetchedConfig !== undefined;
+  const prefetchedProvider = prefetchedConfig?.provider;
+  const prefetchedEnabled = prefetchedConfig?.enabled;
+  const prefetchedSiteKey = prefetchedConfig?.siteKey ?? "";
+  const prefetchedCaptchaId = prefetchedConfig?.captchaId ?? "";
+  const prefetchedRecaptchaMode: "v2" | "v3" =
+    prefetchedConfig?.recaptchaMode === "v3" ? "v3" : "v2";
+
+  // 切换场景或配置端点时清理未完成 challenge 请求
+  useEffect(() => {
+    return () => {
+      challengeAbortRef.current?.abort();
+      challengeAbortRef.current = null;
+    };
+  }, []);
+
+  // 拉取配置（若外部传入 prefetchedConfig 则跳过重复请求；未确认启用前保持静默，不渲染标题或骨架屏）
   useEffect(() => {
     let cancelled = false;
+    setConfigError(null);
+    hasVerifiedTokenRef.current = false;
+    setProviderVerified(false);
+
+    if (hasPrefetchedConfig && configReloadTick === 0) {
+      const normalized: ParsedConfig = {
+        provider: parseProvider(prefetchedProvider),
+        enabled: Boolean(prefetchedEnabled) && parseProvider(prefetchedProvider) !== "none",
+        siteKey: prefetchedSiteKey,
+        captchaId: prefetchedCaptchaId,
+        recaptchaMode: prefetchedRecaptchaMode,
+      };
+      setConfig(normalized);
+      onConfigLoadedRef.current?.({
+        provider: normalized.provider,
+        enabled: normalized.enabled,
+      });
+      if (!normalized.enabled || normalized.provider === "none") {
+        onChangeRef.current(null, true);
+      } else {
+        onChangeRef.current(null, false);
+      }
+      return;
+    }
+
+    // scene/endpoint 变更先清旧配置，防止旧场景组件闪现或误发 challenge 请求
+    setConfig(null);
+    onChangeRef.current(null, false);
+
     const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timeoutId =
       controller !== null
@@ -390,33 +502,28 @@ export function CaptchaWidget({
             controller.abort();
           }, 10000)
         : undefined;
-    setConfigError(null);
-    hasVerifiedTokenRef.current = false;
-    setProviderVerified(false);
-    onChangeRef.current(null, false);
 
     const load = async () => {
       try {
         const extraHeaders = getHeadersRef.current ? await getHeadersRef.current() : {};
-        const reqUrl = appendSceneParam(configEndpoint, scene);
-        const res = await fetch(reqUrl, {
-          method: "GET",
-          credentials: "same-origin",
+        const parsed = await fetchCaptchaConfig(configEndpoint, scene, {
+          headers: extraHeaders,
           signal: controller?.signal,
-          headers: { Accept: "application/json", ...extraHeaders },
         });
-        if (!res.ok) {
-          throw new Error("无法获取安全校验配置");
-        }
-        const json: unknown = await res.json();
         if (cancelled) return;
-        const parsed = parseConfigResponse(json, scene);
-        setConfig(parsed);
+        const normalized: ParsedConfig = {
+          provider: parseProvider(parsed.provider),
+          enabled: Boolean(parsed.enabled) && parseProvider(parsed.provider) !== "none",
+          siteKey: parsed.siteKey ?? "",
+          captchaId: parsed.captchaId ?? "",
+          recaptchaMode: parsed.recaptchaMode === "v3" ? "v3" : "v2",
+        };
+        setConfig(normalized);
         onConfigLoadedRef.current?.({
-          provider: parsed.provider,
-          enabled: parsed.enabled,
+          provider: normalized.provider,
+          enabled: normalized.enabled,
         });
-        if (!parsed.enabled || parsed.provider === "none") {
+        if (!normalized.enabled || normalized.provider === "none") {
           onChangeRef.current(null, true);
         } else {
           onChangeRef.current(null, false);
@@ -437,11 +544,25 @@ export function CaptchaWidget({
       if (timeoutId !== undefined) window.clearTimeout(timeoutId);
       controller?.abort();
     };
-  }, [configEndpoint, scene, configReloadTick]);
+  }, [
+    configEndpoint,
+    scene,
+    configReloadTick,
+    hasPrefetchedConfig,
+    prefetchedProvider,
+    prefetchedEnabled,
+    prefetchedSiteKey,
+    prefetchedCaptchaId,
+    prefetchedRecaptchaMode,
+  ]);
 
-  // 拉取内置图形验证码（带请求序号防并发乱序覆盖）
+  // 拉取内置图形验证码（带请求序号与 AbortController 防并发乱序及卸载泄漏）
   const fetchChallenge = useCallback(async () => {
     const seq = ++challengeReqSeqRef.current;
+    challengeAbortRef.current?.abort();
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    challengeAbortRef.current = controller;
+
     setChallengeLoading(true);
     setChallengeError(null);
     setImgLoaded(false);
@@ -452,9 +573,11 @@ export function CaptchaWidget({
 
     try {
       const extraHeaders = getHeadersRef.current ? await getHeadersRef.current() : {};
+      if (controller?.signal.aborted || challengeReqSeqRef.current !== seq) return;
       const res = await fetch(challengeEndpoint, {
         method: "POST",
         credentials: "same-origin",
+        signal: controller?.signal,
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -466,7 +589,7 @@ export function CaptchaWidget({
         throw new Error("验证码获取失败");
       }
       const data = (await res.json()) as Record<string, unknown>;
-      if (challengeReqSeqRef.current !== seq) return;
+      if (controller?.signal.aborted || challengeReqSeqRef.current !== seq) return;
       const id =
         typeof data.challenge_id === "string"
           ? data.challenge_id
@@ -485,12 +608,12 @@ export function CaptchaWidget({
       setChallengeId(id);
       setSvgDataUri(uri);
     } catch {
-      if (challengeReqSeqRef.current !== seq) return;
+      if (controller?.signal.aborted || challengeReqSeqRef.current !== seq) return;
       setChallengeId("");
       setSvgDataUri("");
       setChallengeError("图形验证码加载失败，请点击重试。");
     } finally {
-      if (challengeReqSeqRef.current === seq) {
+      if (!controller?.signal.aborted && challengeReqSeqRef.current === seq) {
         setChallengeLoading(false);
       }
     }

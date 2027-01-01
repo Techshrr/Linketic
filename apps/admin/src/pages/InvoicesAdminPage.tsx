@@ -397,7 +397,11 @@ export function InvoicesAdminPage() {
       const fresh = normalizeInvoice(raw);
       setSelected(fresh);
       return fresh;
-    } catch {
+    } catch (err) {
+      setFeedback({
+        tone: "warn",
+        text: `详情同步失败，当前展示列表快照（${err instanceof Error ? err.message : "请稍后重试"}）。`,
+      });
       return fallback ?? null;
     } finally {
       setDetailLoading(false);

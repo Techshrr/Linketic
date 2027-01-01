@@ -82,8 +82,10 @@ func TestHandlePublicBrandAssetBootstrapGETAndHEAD(t *testing.T) {
 		`window.__LINKETIC_BRAND__=d`,
 		`localStorage.setItem("lk_brand_meta",JSON.stringify(d))`,
 		`getAttribute("data-theme")`,
-		`localStorage.getItem("linketic-theme")`,
+		`lk_theme_pref=(dark|light)`,
+		`localStorage.getItem("linketic-theme-pref")`,
 		`lk_theme=(dark|light)`,
+		`localStorage.getItem("linketic-theme")`,
 		`(prefers-color-scheme: dark)`,
 		`setAttribute("data-has-brand-logo","1")`,
 		`pl.rel="preload"`,
@@ -94,9 +96,29 @@ func TestHandlePublicBrandAssetBootstrapGETAndHEAD(t *testing.T) {
 			t.Fatalf("bootstrap.js 缺少预期逻辑片段 %q:\n%s", want, body)
 		}
 	}
+	// 严格核验主题键解析优先级顺序：data-theme -> lk_theme_pref -> linketic-theme-pref -> lk_theme -> linketic-theme -> theme_default -> prefers-color-scheme
+	order := []string{
+		`getAttribute("data-theme")`,
+		`lk_theme_pref=(dark|light)`,
+		`localStorage.getItem("linketic-theme-pref")`,
+		`lk_theme=(dark|light)`,
+		`localStorage.getItem("linketic-theme")`,
+		`(prefers-color-scheme: dark)`,
+	}
+	prevIdx := -1
+	for _, token := range order {
+		idx := strings.Index(body, token)
+		if idx <= prevIdx {
+			t.Fatalf("bootstrap.js 主题键解析顺序错误：%q 应位于索引 %d 之后，实际=%d\n%s", token, prevIdx, idx, body)
+		}
+		prevIdx = idx
+	}
 	payload := extractBootstrapPayloadJSON(t, body)
 	if payload.BrandName != "Linketic Studio" {
 		t.Fatalf("brand_name 期望 Linketic Studio，实际 %q", payload.BrandName)
+	}
+	if !payload.SiteAppearance.AuthStage.Enabled || payload.SiteAppearance.AuthStage.Guarantees == nil {
+		t.Fatalf("bootstrap.js site_appearance.auth_stage 缺少默认启用态或非空数组: %+v", payload.SiteAppearance.AuthStage)
 	}
 	if payload.BrandAssets.LogoLightURL != "" || payload.BrandAssets.LogoDarkURL != "" || payload.BrandAssets.FaviconURL != "" {
 		t.Fatalf("未上传资产时各 URL 应为空字符串: %+v", payload.BrandAssets)

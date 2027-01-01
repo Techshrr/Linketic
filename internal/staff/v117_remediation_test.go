@@ -256,8 +256,27 @@ func TestP1_6_ApproveDraftActivatesAndPausedStaysPausedAT034(t *testing.T) {
 	}
 	assertResourceEdge("HandleDecideReport(draft)", resDraftRep, "active", "approved", "upsert")
 
+	origSusActID := id.NewV7()
+	otherRevID := id.NewV7()
+	if _, err := pool.Exec(ctx, `INSERT INTO staff (id, sso_subject, role, active, display_name) VALUES ($1, $2, 'review', true, '初审员工')`, otherRevID, "p16-rev3-"+sfx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = pool.Exec(bg, `DELETE FROM moderation_actions WHERE id = $1`, origSusActID)
+		_, _ = pool.Exec(bg, `DELETE FROM staff WHERE id = $1`, otherRevID)
+	})
+	if _, err := pool.Exec(ctx, `INSERT INTO moderation_actions (id, report_id, object_kind, object_id, action, reason, agent_id) VALUES ($1,$2,'resource',$3,'suspend','初审冻结',$4)`,
+		origSusActID, repPaused, resPausedRep, otherRevID); err != nil {
+		t.Fatal(err)
+	}
+	recRepPNoRev := httptest.NewRecorder()
+	svc.HandleDecideReport(recRepPNoRev, reqWithStaff(http.MethodPost, "/api/v1/staff/reports/"+repPaused.String()+"/decisions", map[string]any{"action": "restore", "reason": "缺少复核引用"}, pRev, map[string]string{"id": repPaused.String()}))
+	if recRepPNoRev.Code != http.StatusConflict {
+		t.Fatalf("非超管无 review_of 恢复应返 409，实际 %d %s", recRepPNoRev.Code, recRepPNoRev.Body.String())
+	}
 	recRepP := httptest.NewRecorder()
-	svc.HandleDecideReport(recRepP, reqWithStaff(http.MethodPost, "/api/v1/staff/reports/"+repPaused.String()+"/decisions", map[string]any{"action": "restore", "reason": "举报解除封禁"}, pRev, map[string]string{"id": repPaused.String()}))
+	svc.HandleDecideReport(recRepP, reqWithStaff(http.MethodPost, "/api/v1/staff/reports/"+repPaused.String()+"/decisions", map[string]any{"action": "restore", "reason": "举报解除封禁", "review_of": origSusActID.String()}, pRev, map[string]string{"id": repPaused.String()}))
 	if recRepP.Code != http.StatusOK {
 		t.Fatalf("HandleDecideReport(paused) 失败: %d %s", recRepP.Code, recRepP.Body.String())
 	}

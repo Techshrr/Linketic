@@ -14,7 +14,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Button,
-  CaptchaWidget,
   EmptyState,
   Field,
   Icon,
@@ -79,6 +78,8 @@ import {
 } from "./lib/planIntent";
 import { safeNextPath } from "./lib/redirect";
 import {
+  AuthCaptchaWidget,
+  AuthFormSkeleton,
   AuthLayout,
   AuthNextStepView,
   ForgotPasswordPage,
@@ -87,8 +88,10 @@ import {
   LoginPage,
   ResetPasswordPage,
   SocialAuthSection,
+  prefetchAuthCaptchaConfig,
   triggerShake,
   useGoogleOneTap,
+  type PrefetchedCaptchaConfig,
 } from "./pages/AuthPages";
 import {
   classifyLegalFetchError,
@@ -1061,6 +1064,25 @@ function RegisterPage() {
   const [submitted, setSubmitted] = useState(() => readPendingVerifyState() !== null);
   const [verifyExpired, setVerifyExpired] = useState(false);
   const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
+  const [prefetchedCaptcha, setPrefetchedCaptcha] = useState<PrefetchedCaptchaConfig | undefined>(
+    undefined,
+  );
+  const [captchaConfigReady, setCaptchaConfigReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void prefetchAuthCaptchaConfig("register").then((cfg) => {
+      if (cancelled) return;
+      if (cfg) {
+        setPrefetchedCaptcha(cfg);
+        setCaptchaProvider(cfg.provider);
+      }
+      setCaptchaConfigReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [socialNextState, setSocialNextState] = useState<LoginResult["next"] | null>(null);
   const [socialChallenge, setSocialChallenge] = useState("");
   const emailRef = useRef<HTMLDivElement | null>(null);
@@ -1581,7 +1603,9 @@ function RegisterPage() {
         </div>
       }
     >
-      {submitted || pendingVerify ? (
+      {loading || !meta || !captchaConfigReady || (policyLoading && policies.length === 0 && !submitted && !pendingVerify) ? (
+        <AuthFormSkeleton variant="register" />
+      ) : submitted || pendingVerify ? (
         <div className="space-y-4">
           {verifyExpired ? (
             <Alert tone="warn" title="验证等待已过期">
@@ -1684,15 +1708,10 @@ function RegisterPage() {
 
           {notice ? <Alert tone="info">{notice}</Alert> : null}
 
-          <form
-            className="space-y-4"
-            onSubmit={onSubmit}
-            onFocusCapture={() => setOneTapBlockedByUser(true)}
-            onInputCapture={() => setOneTapBlockedByUser(true)}
-            noValidate
-          >
+          <form className="space-y-4" onSubmit={onSubmit} noValidate>
           <LegalPolicyStatusNotice
             loading={policyLoading}
+            showLoadingBanner={false}
             error={policyError}
             versionChanged={policyVersionChanged}
             errorTitle="暂时无法加载注册协议"
@@ -1776,10 +1795,11 @@ function RegisterPage() {
             </Field>
           </div>
 
-          <CaptchaWidget
+          <AuthCaptchaWidget
             scene="register"
             configEndpoint="/api/v1/auth/captcha/config"
             challengeEndpoint="/api/v1/auth/captcha/challenge"
+            prefetchedConfig={prefetchedCaptcha}
             getHeaders={async () => ({ "X-CSRF-Token": await ensureCsrf() })}
             refreshKey={captchaRefreshKey}
             disabled={submitting}
@@ -1831,7 +1851,7 @@ function RegisterPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                     title={termsDoc ? `当前生效版本：${termsDoc.version}` : undefined}
-                    className="mx-1 font-medium text-[var(--brand)] underline underline-offset-2"
+                    className="mx-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     服务条款
@@ -1842,7 +1862,7 @@ function RegisterPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                     title={privacyDoc ? `当前生效版本：${privacyDoc.version}` : undefined}
-                    className="ml-1 font-medium text-[var(--brand)] underline underline-offset-2"
+                    className="ml-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     隐私告知
@@ -1900,7 +1920,7 @@ function RegisterPage() {
 function VerifyEmailPage() {
   const search = useSearch({ from: "/verify-email" }) as { token?: string; plan_intent?: string };
   const navigate = useNavigate();
-  const { refreshAuth } = useAuth();
+  const { loading, meta, refreshAuth } = useAuth();
 
   const [token] = useState(() =>
     typeof search.token === "string" ? search.token.trim() : "",
@@ -2017,12 +2037,15 @@ function VerifyEmailPage() {
       subtitle="请点击下方按钮完成验证并激活账号。"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Link to="/login" className="font-medium text-[var(--brand)]">
+          <Link to="/login" className="font-medium text-[var(--accent-ink)]">
             返回登录
           </Link>
         </div>
       }
     >
+      {loading || !meta ? (
+        <AuthFormSkeleton variant="verify" />
+      ) : (
       <div className="space-y-5">
         {verified ? (
           <Alert tone="ok" title="邮箱验证成功">
@@ -2083,6 +2106,7 @@ function VerifyEmailPage() {
           </Button>
         </form>
       </div>
+      )}
     </AuthLayout>
   );
 }

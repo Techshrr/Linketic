@@ -550,7 +550,9 @@ func scanResiduals(baseRoot string, scanRoots []string, oldHosts []string) []str
 				return nil
 			}
 			ext := strings.ToLower(filepath.Ext(base))
-			if ext != ".html" && ext != ".htm" && ext != ".xml" && ext != ".txt" && ext != ".webmanifest" && base != "runtime-config.js" {
+			switch ext {
+			case ".html", ".htm", ".xml", ".txt", ".webmanifest", ".js", ".mjs", ".css", ".json":
+			default:
 				return nil
 			}
 			raw, rErr := os.ReadFile(path)

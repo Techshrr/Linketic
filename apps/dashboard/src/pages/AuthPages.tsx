@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   Alert,
@@ -12,7 +12,188 @@ import {
   evaluatePasswordStrength,
   type CaptchaProviderType,
   type CaptchaSubmission,
+  type CaptchaWidgetProps,
 } from "@linketic/ui";
+
+export interface PrefetchedCaptchaConfig {
+  provider: CaptchaProviderType;
+  enabled: boolean;
+  siteKey?: string;
+  captchaId?: string;
+  recaptchaMode?: "v2" | "v3";
+}
+
+type CaptchaWidgetCompatProps = CaptchaWidgetProps & {
+  prefetchedConfig?: PrefetchedCaptchaConfig;
+};
+
+const CaptchaWidgetCompat = CaptchaWidget as ComponentType<CaptchaWidgetCompatProps>;
+
+const VALID_CAPTCHA_PROVIDERS = new Set<CaptchaProviderType>([
+  "none",
+  "builtin",
+  "turnstile",
+  "recaptcha",
+  "hcaptcha",
+  "geetest",
+]);
+
+const captchaConfigInflight = new Map<string, Promise<PrefetchedCaptchaConfig | undefined>>();
+const captchaConfigCache = new Map<string, PrefetchedCaptchaConfig>();
+
+function parseCaptchaConfigPayload(raw: unknown, scene: string): PrefetchedCaptchaConfig {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const providerRaw = data.active_provider ?? data.provider;
+  const provider: CaptchaProviderType =
+    typeof providerRaw === "string" && VALID_CAPTCHA_PROVIDERS.has(providerRaw as CaptchaProviderType)
+      ? (providerRaw as CaptchaProviderType)
+      : "none";
+  const scenesObj =
+    data.scenes && typeof data.scenes === "object"
+      ? (data.scenes as Record<string, unknown>)
+      : null;
+  let enabled: boolean;
+  if (provider === "none") {
+    enabled = false;
+  } else if (scenesObj && typeof scenesObj[scene] === "boolean") {
+    enabled = Boolean(scenesObj[scene]);
+  } else if (typeof data[`enable_${scene}`] === "boolean") {
+    enabled = Boolean(data[`enable_${scene}`]);
+  } else if (typeof data.enabled === "boolean") {
+    enabled = data.enabled;
+  } else {
+    enabled = true;
+  }
+  const siteKey =
+    typeof data.site_key === "string"
+      ? data.site_key
+      : typeof data.siteKey === "string"
+        ? data.siteKey
+        : typeof data.public_key === "string"
+          ? data.public_key
+          : undefined;
+  const captchaId =
+    typeof data.captcha_id === "string"
+      ? data.captcha_id
+      : typeof data.captchaId === "string"
+        ? data.captchaId
+        : undefined;
+  const modeRaw = data.recaptcha_mode ?? data.recaptchaMode;
+  const recaptchaMode: "v2" | "v3" = modeRaw === "v3" ? "v3" : "v2";
+  return { provider, enabled, siteKey, captchaId, recaptchaMode };
+}
+
+/** 按场景去重预拉取验证码配置，供认证页在等待会话/元信息期间并行拉取并避免二次请求 */
+export function prefetchAuthCaptchaConfig(
+  scene: "login" | "register" | "forgot_password",
+): Promise<PrefetchedCaptchaConfig | undefined> {
+  const cached = captchaConfigCache.get(scene);
+  if (cached) return Promise.resolve(cached);
+  const inflight = captchaConfigInflight.get(scene);
+  if (inflight) return inflight;
+  const url = `/api/v1/auth/captcha/config?scene=${encodeURIComponent(scene)}`;
+  const task = fetch(url, {
+    method: "GET",
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  })
+    .then(async (res) => {
+      if (!res.ok) return undefined;
+      const raw = (await res.json()) as unknown;
+      const parsed = parseCaptchaConfigPayload(raw, scene);
+      captchaConfigCache.set(scene, parsed);
+      return parsed;
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      captchaConfigInflight.delete(scene);
+    });
+  captchaConfigInflight.set(scene, task);
+  return task;
+}
+
+/** 兼容透传 prefetchedConfig 的认证页安全校验组件（无可用配置且未开启时不占位） */
+export function AuthCaptchaWidget(props: CaptchaWidgetCompatProps) {
+  return <CaptchaWidgetCompat {...props} />;
+}
+
+/** 认证页 1:1 表单骨架屏，匹配对应表单字段数与高度，消除冷启动闪跳 */
+export function AuthFormSkeleton({
+  variant,
+}: {
+  variant: "login" | "register" | "recovery" | "verify";
+}) {
+  const bar = (className: string) => (
+    <div className={`animate-pulse rounded bg-[var(--surface-subtle)] ${className}`} />
+  );
+  const field = (labelW = "w-16") => (
+    <div className="space-y-1.5">
+      {bar(`h-3.5 ${labelW}`)}
+      <div className="h-[42px] w-full animate-pulse rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)]" />
+    </div>
+  );
+
+  if (variant === "register") {
+    return (
+      <div className="lk-auth-form-skeleton space-y-4" role="status" aria-label="正在加载注册表单">
+        <span className="sr-only">正在加载注册表单…</span>
+        {field("w-16")}
+        <div className="space-y-2">
+          {field("w-16")}
+          {bar("h-2 w-full rounded-full")}
+        </div>
+        {field("w-16")}
+        <div className="space-y-2.5 pt-1">
+          <div className="flex items-center gap-2.5">
+            {bar("h-4 w-4 shrink-0")}
+            {bar("h-3.5 w-48")}
+          </div>
+          <div className="flex items-center gap-2.5">
+            {bar("h-4 w-4 shrink-0")}
+            {bar("h-3.5 w-32")}
+          </div>
+        </div>
+        {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+      </div>
+    );
+  }
+
+  if (variant === "recovery") {
+    return (
+      <div className="lk-auth-form-skeleton space-y-4" role="status" aria-label="正在加载表单">
+        <span className="sr-only">正在加载表单…</span>
+        {field("w-16")}
+        {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+      </div>
+    );
+  }
+
+  if (variant === "verify") {
+    return (
+      <div className="lk-auth-form-skeleton space-y-5" role="status" aria-label="正在加载邮箱验证页">
+        <span className="sr-only">正在加载邮箱验证页…</span>
+        <div className="space-y-3">
+          {bar("h-4 w-4/5")}
+          {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+        </div>
+        <div className="space-y-3 border-t border-[var(--line)] pt-4">
+          {bar("h-4 w-36")}
+          {field("w-16")}
+          {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="lk-auth-form-skeleton space-y-4" role="status" aria-label="正在加载登录表单">
+      <span className="sr-only">正在加载登录表单…</span>
+      {field("w-16")}
+      {field("w-16")}
+      {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+    </div>
+  );
+}
 
 /** 无损重触发水平抖动动画（不改变 React key，确保输入框焦点绝不丢失） */
 export function triggerShake(el: HTMLElement | null) {
@@ -52,7 +233,6 @@ import { useAuth } from "../lib/auth";
 import {
   cancelGoogleOneTap,
   initializeGoogleIdOnce,
-  isGoogleIdInitialized,
   loadGoogleGisScript,
   setActiveGoogleCredentialHandler,
 } from "../lib/googleGis";
@@ -64,8 +244,6 @@ import {
   markOneTapTransactionConsumed,
   nextOneTapSessionGeneration,
   saveOneTapTransaction,
-  shouldSuppressFromPromptMoment,
-  writeOneTapSuppressCookie,
   type OneTapTransaction,
 } from "../lib/googleOneTap";
 import {
@@ -86,16 +264,18 @@ export function LegalPolicyStatusNotice({
   versionChanged = false,
   onRetry,
   errorTitle = "暂时无法加载注册协议",
+  showLoadingBanner = true,
 }: {
   loading: boolean;
   error: string | null;
   versionChanged?: boolean;
   onRetry: () => void;
   errorTitle?: string;
+  showLoadingBanner?: boolean;
 }) {
   return (
     <>
-      {loading ? (
+      {showLoadingBanner && loading ? (
         <div
           role="status"
           aria-live="polite"
@@ -197,11 +377,6 @@ export function useGoogleOneTap({
       try {
         let tx = getReusableOneTapTransaction(clientId);
 
-        // 若单文档已 initialize 过但旧事务已消费或过期，不重复 initialize 也不复用旧事务
-        if (isGoogleIdInitialized() && !tx) {
-          return;
-        }
-
         if (!tx) {
           if (!inflightOneTapStart) {
             inflightOneTapStart = startSocialAuth("google", "login", returnPath || "/")
@@ -237,9 +412,10 @@ export function useGoogleOneTap({
           clientId,
           nonce: boundTx.nonce,
           context: page === "register" ? "signup" : "signin",
-          cancelOnTapOutside: true,
+          promptParentId: "lk-auth-onetap-anchor",
+          cancelOnTapOutside: false,
           callback: (resp) => {
-            if (!isAlive()) return;
+            if (cancelled || !isOneTapSessionActive(generation)) return;
             const credential = typeof resp?.credential === "string" ? resp.credential.trim() : "";
             if (!credential) return;
             if (!isOneTapTransactionReusable(boundTx, clientId)) return;
@@ -267,11 +443,8 @@ export function useGoogleOneTap({
           return;
         }
 
-        window.google?.accounts?.id?.prompt?.((notification) => {
-          if (cancelled || !isOneTapSessionActive(generation)) return;
-          if (shouldSuppressFromPromptMoment(notification)) {
-            writeOneTapSuppressCookie("dismiss");
-          }
+        window.google?.accounts?.id?.prompt?.(() => {
+          // 不再根据 prompt 关闭/忽略状态写入全局抑制 Cookie，避免跨子域自锁
         });
       } catch {
         // 脚本被拦、FedCM 不支持或网络异常时静默降级，邮箱表单与手动 Google 按钮始终可用
@@ -758,7 +931,7 @@ interface AuthStageCopy {
   badge: string;
   headline: string;
   description: string;
-  previewHost: string;
+  previewHost?: string;
   previewPath: string;
   previewKicker: string;
   previewStatus: string;
@@ -767,12 +940,13 @@ interface AuthStageCopy {
   footRight: string;
 }
 
+const DEFAULT_STAGE_PREVIEW_HOST = "s.linketic.com";
+
 const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
   login: {
     badge: "多租户内容分发控制台",
     headline: "品牌短链、文件与文本，一处安全分发",
     description: "登录控制台即可管理您的自定义域名、实时访问分析与高敏内容安全访问策略。",
-    previewHost: "go.acme.cn",
     previewPath: "/launch-2026",
     previewKicker: "自定义品牌短链 · 合成示例",
     previewStatus: "运行正常",
@@ -788,7 +962,6 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
     badge: "即刻建立独立工作空间",
     headline: "完成验证后，启用专属品牌分发链路",
     description: "创建账号即可绑定自定义域名、同步生成矢量二维码，并按角色邀请团队成员协作。",
-    previewHost: "s.brand.cn",
     previewPath: "/welcome-kit",
     previewKicker: "空间首条分发预览 · 合成示例",
     previewStatus: "自动签发就绪",
@@ -804,7 +977,6 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
     badge: "零信任凭据与会话防护",
     headline: "重置密码生效后，历史设备会话即时退出",
     description: "重置链接采用单次短时效令牌校验，保障您的工作空间、API 密钥与域名资产持续受控。",
-    previewHost: "go.acme.cn",
     previewPath: "/sec-brief",
     previewKicker: "高敏内容保护预览 · 合成示例",
     previewStatus: "会话防护生效",
@@ -820,7 +992,6 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
     badge: "跨设备实时激活同步",
     headline: "任一设备点击邮件链接，当前页自动就绪",
     description: "验证电子邮箱后即刻激活空间完整能力，并确保重要安全告警与账单通知准确送达。",
-    previewHost: "go.acme.cn",
     previewPath: "/team-docs",
     previewKicker: "工作空间就绪预览 · 合成示例",
     previewStatus: "激活同步就绪",
@@ -836,7 +1007,6 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
     badge: "企业级账号安全防线",
     headline: "每项身份与授权变更，均由您显式确认",
     description: "第三方账号绑定、两步验证校验与退订确认均遵循最小权限原则，杜绝静默合并与误操作。",
-    previewHost: "go.acme.cn",
     previewPath: "/secure-share",
     previewKicker: "安全策略预览 · 合成示例",
     previewStatus: "策略已生效",
@@ -964,7 +1134,30 @@ function VectorQrPreview() {
 }
 
 function AuthProductStage({ mode }: { mode: AuthStageMode }) {
-  const copy = AUTH_STAGE_COPY[mode];
+  const { meta } = useAuth();
+  const baseCopy = AUTH_STAGE_COPY[mode];
+  const cfg = meta?.auth_stage;
+
+  const badge = cfg?.badge?.trim() || baseCopy.badge;
+  const headline = cfg?.headline?.trim() || baseCopy.headline;
+  const description = cfg?.description?.trim() || baseCopy.description;
+  const previewHost =
+    cfg?.preview_host?.trim() ||
+    meta?.short_host?.trim() ||
+    DEFAULT_STAGE_PREVIEW_HOST;
+  const rawPreviewPath = cfg?.preview_path?.trim() || baseCopy.previewPath;
+  const previewPath = rawPreviewPath.startsWith("/") ? rawPreviewPath : `/${rawPreviewPath}`;
+
+  const configuredGuarantees = Array.isArray(cfg?.guarantees) ? cfg.guarantees.slice(0, 3) : [];
+  const guarantees = AUTH_STAGE_GUARANTEES.map((fallback, idx) => {
+    const custom = configuredGuarantees[idx];
+    return {
+      key: fallback.key,
+      title: custom?.title?.trim() || fallback.title,
+      desc: custom?.desc?.trim() || fallback.desc,
+    };
+  });
+
   return (
     <aside className="lk-auth-stage" aria-label="产品能力与安全保障实景展示">
       <div className="lk-auth-stage-grid" aria-hidden="true" />
@@ -972,10 +1165,10 @@ function AuthProductStage({ mode }: { mode: AuthStageMode }) {
         <div className="lk-auth-stage-head">
           <span className="lk-auth-stage-badge">
             <span className="lk-auth-stage-badge-dot" aria-hidden="true" />
-            <span>{copy.badge}</span>
+            <span>{badge}</span>
           </span>
-          <h2 className="lk-auth-stage-headline">{copy.headline}</h2>
-          <p className="lk-auth-stage-desc">{copy.description}</p>
+          <h2 className="lk-auth-stage-headline">{headline}</h2>
+          <p className="lk-auth-stage-desc">{description}</p>
         </div>
 
         <div className="lk-auth-preview-frame" aria-hidden="true">
@@ -988,23 +1181,23 @@ function AuthProductStage({ mode }: { mode: AuthStageMode }) {
                   <span />
                 </div>
                 <span className="lk-auth-preview-domain">
-                  {copy.previewHost}
-                  {copy.previewPath}
+                  {previewHost}
+                  {previewPath}
                 </span>
               </div>
               <span className="lk-auth-preview-status">
                 <span className="lk-auth-preview-status-dot" />
-                <span>{copy.previewStatus}</span>
+                <span>{baseCopy.previewStatus}</span>
               </span>
             </div>
 
             <div className="lk-auth-preview-body">
               <div className="lk-auth-preview-row">
                 <div className="lk-auth-preview-link-box">
-                  <span className="lk-auth-preview-kicker">{copy.previewKicker}</span>
+                  <span className="lk-auth-preview-kicker">{baseCopy.previewKicker}</span>
                   <div className="lk-auth-preview-url">
-                    <span>https://{copy.previewHost}</span>
-                    <span className="lk-auth-preview-url-accent">{copy.previewPath}</span>
+                    <span>https://{previewHost}</span>
+                    <span className="lk-auth-preview-url-accent">{previewPath}</span>
                   </div>
                   <div className="lk-auth-preview-chips">
                     <span className="lk-auth-preview-chip lk-auth-preview-chip--tls">
@@ -1025,7 +1218,7 @@ function AuthProductStage({ mode }: { mode: AuthStageMode }) {
               </div>
 
               <div className="lk-auth-preview-metrics">
-                {copy.metrics.map((item) => (
+                {baseCopy.metrics.map((item) => (
                   <div key={item.label} className="lk-auth-preview-metric">
                     <span className="lk-auth-preview-metric-label">{item.label}</span>
                     <span className="lk-auth-preview-metric-value">{item.value}</span>
@@ -1035,14 +1228,14 @@ function AuthProductStage({ mode }: { mode: AuthStageMode }) {
             </div>
 
             <div className="lk-auth-preview-foot">
-              <span className="truncate">{copy.footLeft}</span>
-              <span className="shrink-0 font-medium text-[var(--fg)]">{copy.footRight}</span>
+              <span className="truncate">{baseCopy.footLeft}</span>
+              <span className="shrink-0 font-medium text-[var(--fg)]">{baseCopy.footRight}</span>
             </div>
           </div>
         </div>
 
         <ul className="lk-auth-guarantees">
-          {AUTH_STAGE_GUARANTEES.map((item) => (
+          {guarantees.map((item) => (
             <li key={item.key} className="lk-auth-guarantee">
               <span className="lk-auth-guarantee-icon" aria-hidden="true">
                 <StageGuaranteeIcon kind={item.key} />
@@ -1081,9 +1274,11 @@ export function AuthLayout({
   const { meta } = useAuth();
   const webOrigin = getWebOrigin(meta);
   const stageMode = resolveAuthStageMode(mode, title);
+  const showStage = meta?.auth_stage?.enabled !== false;
 
   return (
     <div className="lk-auth-shell">
+      <div id="lk-auth-onetap-anchor" className="lk-auth-onetap-anchor" />
       <SiteStatusBanners meta={meta} />
       <header className="lk-auth-header">
         <BrandMark href={webOrigin || "/login"} suffix="控制台" size="sm" />
@@ -1116,7 +1311,7 @@ export function AuthLayout({
           ) : null}
         </div>
       </header>
-      <div className="lk-auth-grid">
+      <div className={showStage ? "lk-auth-grid" : "lk-auth-grid lk-auth-grid--single"}>
         <div className="lk-auth-left">
           <main className="lk-auth-main">
             <div className="lk-auth-form-col lk-fade-in">
@@ -1130,7 +1325,7 @@ export function AuthLayout({
           </main>
         </div>
 
-        <AuthProductStage mode={stageMode} />
+        {showStage ? <AuthProductStage mode={stageMode} /> : null}
       </div>
     </div>
   );
@@ -1246,6 +1441,25 @@ export function LoginPage() {
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; password?: string; captcha?: string }>({});
   const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
   const [oneTapBlockedByUser, setOneTapBlockedByUser] = useState(false);
+  const [prefetchedCaptcha, setPrefetchedCaptcha] = useState<PrefetchedCaptchaConfig | undefined>(
+    undefined,
+  );
+  const [captchaConfigReady, setCaptchaConfigReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void prefetchAuthCaptchaConfig("login").then((cfg) => {
+      if (cancelled) return;
+      if (cfg) {
+        setPrefetchedCaptcha(cfg);
+        setCaptchaProvider(cfg.provider);
+      }
+      setCaptchaConfigReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const safeNext = safeNextPath(search.next);
   const planIntent = readPlanIntentToken(search.plan_intent);
@@ -1306,7 +1520,7 @@ export function LoginPage() {
       oneTapHandledRef.current = true;
       void completeAndRedirect();
     }
-  });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (search.handoff?.trim()) {
@@ -1541,7 +1755,7 @@ export function LoginPage() {
             <Link
               to="/register"
               search={hasRegisterLinkSearch ? (registerLinkSearch as never) : undefined}
-              className="font-medium text-[var(--brand)]"
+              className="font-medium text-[var(--accent-ink)]"
             >
               注册新账号
             </Link>
@@ -1549,6 +1763,9 @@ export function LoginPage() {
         </div>
       }
     >
+      {loading || !meta || !captchaConfigReady ? (
+        <AuthFormSkeleton variant="login" />
+      ) : (
       <div className="space-y-4">
         {planIntent ? (
           <Alert tone="info" title="已保留套餐选择（不会自动扣款）">
@@ -1569,7 +1786,7 @@ export function LoginPage() {
             <div className="space-y-1.5">
               <p>{error}</p>
               {nextState === "verify_email" ? (
-                <Link to="/verify-email" className="inline-block font-medium text-[var(--brand)]">
+                <Link to="/verify-email" className="inline-block font-medium text-[var(--accent-ink)]">
                   前往重新发送验证邮件
                 </Link>
               ) : null}
@@ -1577,13 +1794,7 @@ export function LoginPage() {
           </Alert>
         ) : null}
 
-        <form
-          className="space-y-4"
-          onSubmit={onSubmit}
-          onFocusCapture={() => setOneTapBlockedByUser(true)}
-          onInputCapture={() => setOneTapBlockedByUser(true)}
-          noValidate
-        >
+        <form className="space-y-4" onSubmit={onSubmit} noValidate>
           <div ref={emailInputRef} className={fieldErrors.email ? "lk-field-invalid" : undefined}>
             <Field label="电子邮箱" required autocomplete="email" error={fieldErrors.email}>
               {(props) => (
@@ -1618,10 +1829,11 @@ export function LoginPage() {
             </Field>
           </div>
 
-          <CaptchaWidget
+          <AuthCaptchaWidget
             scene="login"
             configEndpoint="/api/v1/auth/captcha/config"
             challengeEndpoint="/api/v1/auth/captcha/challenge"
+            prefetchedConfig={prefetchedCaptcha}
             getHeaders={async () => ({ "X-CSRF-Token": await ensureCsrf() })}
             refreshKey={captchaRefreshKey}
             disabled={submitting}
@@ -1666,11 +1878,13 @@ export function LoginPage() {
           />
         </div>
       </div>
+      )}
     </AuthLayout>
   );
 }
 
 export function ForgotPasswordPage() {
+  const { loading, meta } = useAuth();
   const emailRef = useRef<HTMLDivElement | null>(null);
   const captchaRef = useRef<HTMLInputElement | null>(null);
   const [email, setEmail] = useState("");
@@ -1683,6 +1897,25 @@ export function ForgotPasswordPage() {
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; captcha?: string }>({});
   const [captchaShakeKey, setCaptchaShakeKey] = useState(0);
+  const [prefetchedCaptcha, setPrefetchedCaptcha] = useState<PrefetchedCaptchaConfig | undefined>(
+    undefined,
+  );
+  const [captchaConfigReady, setCaptchaConfigReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void prefetchAuthCaptchaConfig("forgot_password").then((cfg) => {
+      if (cancelled) return;
+      if (cfg) {
+        setPrefetchedCaptcha(cfg);
+        setCaptchaProvider(cfg.provider);
+      }
+      setCaptchaConfigReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const isComplete = Boolean(email.trim()) && captchaReady;
 
@@ -1730,12 +1963,14 @@ export function ForgotPasswordPage() {
       title="找回密码"
       subtitle="输入注册邮箱，我们将向符合条件的账号发送重置说明。"
       footer={
-        <Link to="/login" className="font-medium text-[var(--brand)]">
+        <Link to="/login" className="font-medium text-[var(--accent-ink)]">
           返回登录
         </Link>
       }
     >
-      {submitted ? (
+      {loading || !meta || !captchaConfigReady ? (
+        <AuthFormSkeleton variant="recovery" />
+      ) : submitted ? (
         <Alert tone="ok" title="已受理请求">
           {isLocalHostname()
             ? "如果该邮箱可用于找回账号，我们会发送下一步说明。请在 20 分钟内查收邮件（本地开发环境见 Mailpit）。"
@@ -1760,10 +1995,11 @@ export function ForgotPasswordPage() {
               )}
             </Field>
           </div>
-          <CaptchaWidget
+          <AuthCaptchaWidget
             scene="forgot_password"
             configEndpoint="/api/v1/auth/captcha/config"
             challengeEndpoint="/api/v1/auth/captcha/challenge"
+            prefetchedConfig={prefetchedCaptcha}
             getHeaders={async () => ({ "X-CSRF-Token": await ensureCsrf() })}
             refreshKey={captchaRefreshKey}
             disabled={pending}
@@ -1797,7 +2033,7 @@ export function ForgotPasswordPage() {
 
 export function ResetPasswordPage() {
   const search = useSearch({ from: "/reset-password" }) as { token?: string };
-  const { meta } = useAuth();
+  const { loading, meta } = useAuth();
   const minPwLen = Math.max(8, Math.min(32, meta?.min_password_length ?? 8));
   const [token] = useState(() => search.token?.trim() ?? "");
   const passwordRef = useRef<HTMLDivElement | null>(null);
@@ -1864,12 +2100,14 @@ export function ResetPasswordPage() {
       title="重置登录密码"
       subtitle="设置新密码后，其他设备的登录状态将自动退出。"
       footer={
-        <Link to="/login" className="font-medium text-[var(--brand)]">
+        <Link to="/login" className="font-medium text-[var(--accent-ink)]">
           前往登录
         </Link>
       }
     >
-      {done ? (
+      {loading || !meta ? (
+        <AuthFormSkeleton variant="recovery" />
+      ) : done ? (
         <div className="space-y-4">
           <Alert tone="ok" title="密码已重置">
             密码已更新，其他设备会话已退出，请使用新密码重新登录。

@@ -12,6 +12,7 @@ import {
   type JobData,
 } from "../lib/apiM4";
 import { formatJobStateZh } from "../lib/meta";
+import { buildScopePrefix, useScope } from "../lib/scope";
 
 export interface CsvImportModalProps {
   open: boolean;
@@ -26,14 +27,18 @@ export interface CsvImportModalProps {
  * 先执行 dry_run=true 预检，再确认正式异步导入并轮询任务进度。
  */
 export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvImportModalProps) {
+  const { scope } = useScope();
+  const basePrefix = buildScopePrefix({ ...scope, workspaceId });
   const [selectedFileId, setSelectedFileId] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploadingLocal, setUploadingLocal] = useState(false);
   const [localUploadNote, setLocalUploadNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
   const [job, setJob] = useState<JobData | null>(null);
   const [dryRunDone, setDryRunDone] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
+  const pollFailCountRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const stopPolling = () => {
@@ -51,7 +56,7 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
   }, [open]);
 
   const filesQuery = useQuery({
-    queryKey: ["csv-import-files", workspaceId],
+    queryKey: [...basePrefix, "csv-import-files"],
     queryFn: () => listFiles(workspaceId),
     enabled: open && Boolean(workspaceId),
     refetchInterval: (q) =>
@@ -113,16 +118,26 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
 
   const pollJob = (jobId: string) => {
     stopPolling();
+    pollFailCountRef.current = 0;
+    setPollError(null);
     pollTimerRef.current = window.setInterval(() => {
       void getWorkspaceJob(workspaceId, jobId)
         .then((latest) => {
+          pollFailCountRef.current = 0;
+          setPollError(null);
           setJob(latest);
           if (latest.state === "succeeded" || latest.state === "failed" || latest.state === "cancelled") {
             stopPolling();
             if (latest.state === "succeeded") onImported();
           }
         })
-        .catch(() => stopPolling());
+        .catch((err) => {
+          pollFailCountRef.current += 1;
+          if (pollFailCountRef.current >= 3) {
+            stopPolling();
+            setPollError(`同步导入任务进度失败：${formatApiError(err)}，请点击下方按钮重新查询。`);
+          }
+        });
     }, 1000);
   };
 
@@ -168,6 +183,23 @@ export function CsvImportModal({ open, onClose, workspaceId, onImported }: CsvIm
 
         <div className="mt-4 space-y-4">
           {error ? <Alert tone="danger">{error}</Alert> : null}
+          {pollError ? (
+            <Alert tone="warn">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>{pollError}</span>
+                {job ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => pollJob(job.id)}
+                  >
+                    重试查询
+                  </Button>
+                ) : null}
+              </div>
+            </Alert>
+          ) : null}
           {localUploadNote ? <Alert tone="ok">{localUploadNote}</Alert> : null}
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-[var(--line-strong)] bg-[var(--surface-subtle)]/50 px-3.5 py-2.5 text-xs">

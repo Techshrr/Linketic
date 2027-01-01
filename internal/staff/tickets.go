@@ -60,6 +60,24 @@ var validTicketStatuses = map[string]bool{
 	"closed":           true,
 }
 
+func ticketRoleAllowedForCategory(role, category string) bool {
+	if role == "super_admin" {
+		return true
+	}
+	switch category {
+	case "billing":
+		return role == "finance" || role == "ops"
+	case "abuse":
+		return role == "review" || role == "security"
+	case "domain", "ops", "approval":
+		return role == "ops" || role == "security"
+	case "support":
+		return role == "ops" || role == "review" || role == "security"
+	default:
+		return role == "ops"
+	}
+}
+
 func ticketStatusLabelZH(st string) string {
 	switch st {
 	case "open":
@@ -1179,7 +1197,7 @@ func (s *Service) HandleAssignStaffTicket(w http.ResponseWriter, r *http.Request
 	}
 	var input AssignTicketInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
-		httpapi.WriteBadRequest(w, r, "转派参数无效："+err.Error(), nil)
+		httpapi.WriteBadRequest(w, r, "转派参数无效，请核对字段名称与类型。", nil)
 		return
 	}
 	targetID := p.StaffID
@@ -1191,17 +1209,34 @@ func (s *Service) HandleAssignStaffTicket(w http.ResponseWriter, r *http.Request
 		}
 		targetID = parsed
 	}
-	var targetLabel string
+	var targetLabel, targetRole string
 	var targetActive bool
 	if err := s.Pool.QueryRow(r.Context(), `
-		SELECT COALESCE(NULLIF(display_name, ''), sso_subject), active FROM staff WHERE id = $1
-	`, targetID).Scan(&targetLabel, &targetActive); err != nil || !targetActive {
+		SELECT COALESCE(NULLIF(display_name, ''), sso_subject), role, active FROM staff WHERE id = $1
+	`, targetID).Scan(&targetLabel, &targetRole, &targetActive); err != nil || !targetActive {
 		httpapi.WriteBadRequest(w, r, "目标员工不存在或已停用。", nil)
 		return
 	}
 
+	errCrossRoleAssign := errors.New("cross_role_assign_forbidden")
 	label := staffDisplayLabel(p)
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
+		var curAssigned *uuid.UUID
+		var curCategory string
+		if err := pgtx.QueryRow(r.Context(), `SELECT assigned_staff_id, category FROM tickets WHERE id = $1 FOR UPDATE`, tid).Scan(&curAssigned, &curCategory); err != nil {
+			return err
+		}
+		if p.Role != "super_admin" {
+			// 非超管仅允许：认领未指派且符合本岗范围的工单、或由当前负责人转派给同岗/匹配角色同事、或由 ops 协调转派
+			isOwner := curAssigned != nil && *curAssigned == p.StaffID
+			isSelfClaim := targetID == p.StaffID && curAssigned == nil
+			if !isOwner && !isSelfClaim && p.Role != "ops" {
+				return errCrossRoleAssign
+			}
+			if !ticketRoleAllowedForCategory(targetRole, curCategory) {
+				return errCrossRoleAssign
+			}
+		}
 		tag, err := pgtx.Exec(r.Context(), `
 			UPDATE tickets
 			SET assigned_staff_id = $2,
@@ -1229,6 +1264,10 @@ func (s *Service) HandleAssignStaffTicket(w http.ResponseWriter, r *http.Request
 	if txErr != nil {
 		if errors.Is(txErr, pgx.ErrNoRows) {
 			httpapi.WriteNotFound(w, r)
+			return
+		}
+		if errors.Is(txErr, errCrossRoleAssign) {
+			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "仅当前负责人、运营协调岗位或超级管理员可执行该工单转派，且目标员工须具备对应岗位权限。")
 			return
 		}
 		httpapi.WriteInternal(w, r)
@@ -1262,7 +1301,7 @@ func (s *Service) HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Req
 	}
 	var input TransitionTicketInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
-		httpapi.WriteBadRequest(w, r, "流转参数无效："+err.Error(), nil)
+		httpapi.WriteBadRequest(w, r, "流转参数无效，请核对字段名称与类型。", nil)
 		return
 	}
 	action := strings.TrimSpace(input.Action)
@@ -1298,6 +1337,7 @@ func (s *Service) HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Req
 
 	errSelfApproval := errors.New("self_approval_forbidden")
 	errInvalidTransition := errors.New("invalid_transition")
+	errTicketForbidden := errors.New("ticket_role_forbidden")
 	var invalidTransitionMsg string
 	var superAdminOverride bool
 	label := staffDisplayLabel(p)
@@ -1313,13 +1353,13 @@ func (s *Service) HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Req
 	}
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
-		var curStatus, ticketNo, title, createdByKind string
+		var curStatus, curCategory, ticketNo, title, createdByKind string
 		var createdByID uuid.UUID
-		var userID, submittedBy *uuid.UUID
+		var userID, submittedBy, assignedStaffID *uuid.UUID
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT status, ticket_no, title, created_by_kind, created_by_id, user_id, submitted_by_staff_id
+			SELECT status, category, ticket_no, title, created_by_kind, created_by_id, user_id, submitted_by_staff_id, assigned_staff_id
 			FROM tickets WHERE id = $1 FOR UPDATE
-		`, tid).Scan(&curStatus, &ticketNo, &title, &createdByKind, &createdByID, &userID, &submittedBy); err != nil {
+		`, tid).Scan(&curStatus, &curCategory, &ticketNo, &title, &createdByKind, &createdByID, &userID, &submittedBy, &assignedStaffID); err != nil {
 			return err
 		}
 
@@ -1336,6 +1376,14 @@ func (s *Service) HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Req
 					return errSelfApproval
 				}
 				superAdminOverride = true
+			} else if p.Role != "super_admin" {
+				isAssignee := assignedStaffID != nil && *assignedStaffID == p.StaffID
+				if !isAssignee && !ticketRoleAllowedForCategory(p.Role, curCategory) {
+					return errTicketForbidden
+				}
+				if assignedStaffID != nil && *assignedStaffID != p.StaffID && p.Role != "security" {
+					return errTicketForbidden
+				}
 			}
 		}
 
@@ -1423,6 +1471,8 @@ func (s *Service) HandleTransitionStaffTicket(w http.ResponseWriter, r *http.Req
 			httpapi.WriteConflict(w, r, "invalid_transition", "工单状态不支持该操作", invalidTransitionMsg)
 		case errors.Is(txErr, errSelfApproval):
 			httpapi.WriteConflict(w, r, "self_approval_forbidden", "禁止自提自批", "内部审批工单必须由其他有权员工或超级管理员完成审批。")
+		case errors.Is(txErr, errTicketForbidden):
+			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "您当前岗位或指派归属无权审批该工单。")
 		default:
 			httpapi.WriteInternal(w, r)
 		}

@@ -38,9 +38,9 @@
   --focus: #2563eb;
   --indigo: #4f46e5;
 
-  /* 质感主按钮顶部 1px 内高光与微渐变令牌 */
-  --btn-primary-bg: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
-  --btn-primary-bg-hover: linear-gradient(180deg, #4b8ff8 0%, #2563eb 100%);
+  /* 质感主按钮顶部 1px 内高光与微渐变令牌（顶/底均满足白字 WCAG AA >= 5.17:1） */
+  --btn-primary-bg: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  --btn-primary-bg-hover: linear-gradient(180deg, #2b6bec 0%, #1e4fd6 100%);
   --btn-primary-border: #1d4ed8;
   --btn-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.28);
   --btn-primary-highlight-hover: inset 0 1px 0 rgba(255, 255, 255, 0.36);
@@ -106,9 +106,9 @@
   --stage-emerald: rgba(9, 9, 11, 0.04);
   --stage-amber: rgba(9, 9, 11, 0.04);
 
-  /* 兼容辅助色与深色区块令牌 */
+  /* 兼容辅助色与深色区块令牌（--accent-ink 与主品牌钴蓝同色系，白底 6.70:1） */
   --accent: #0284c7;
-  --accent-ink: #0369a1;
+  --accent-ink: #1d4ed8;
   --accent-bright: #0ea5e9;
   --mint: #15803d;
   --gold: #b45309;
@@ -270,9 +270,9 @@
   --focus: #60a5fa;
   --indigo: #818cf8;
 
-  /* 深色质感主按钮：沉稳钴蓝 + 顶部 1px 内高光（零霓虹发光） */
-  --btn-primary-bg: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
-  --btn-primary-bg-hover: linear-gradient(180deg, #4b8ff7 0%, #2a6be8 100%);
+  /* 深色质感主按钮：沉稳钴蓝 + 顶部 1px 内高光（零霓虹发光，白字 WCAG AA >= 5.17:1） */
+  --btn-primary-bg: linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%);
+  --btn-primary-bg-hover: linear-gradient(180deg, #2b6bec 0%, #1e4fd6 100%);
   --btn-primary-border: rgba(255, 255, 255, 0.18);
   --btn-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.24);
   --btn-primary-highlight-hover: inset 0 1px 0 rgba(255, 255, 255, 0.32);
@@ -337,9 +337,9 @@
   --stage-emerald: rgba(255, 255, 255, 0.045);
   --stage-amber: rgba(255, 255, 255, 0.045);
 
-  /* 兼容辅助色 */
+  /* 兼容辅助色（深色统一高对比亮钴蓝 #60a5fa，在 #151519/#19202f 上 >= 6.41:1） */
   --accent: #60a5fa;
-  --accent-ink: #93c5fd;
+  --accent-ink: #60a5fa;
   --accent-bright: #60a5fa;
   --mint: #4ade80;
   --gold: #fbbf24;

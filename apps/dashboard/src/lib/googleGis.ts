@@ -91,6 +91,7 @@ export interface LoadGoogleGisOptions {
 let inflightPromise: Promise<void> | null = null;
 let initializedClientId: string | null = null;
 let initializedNonce: string | undefined = undefined;
+let initializedPromptParentId: string | undefined = undefined;
 let activeCredentialHandler: ((resp: GoogleCredentialResponse) => void) | null = null;
 
 /** 判断 Google Identity Services ID API 是否已经可用 */
@@ -131,14 +132,16 @@ export function setActiveGoogleCredentialHandler(
 }
 
 /**
- * 单文档仅对 google.accounts.id.initialize 执行一次，强制 auto_select: false。
- * 返回 true 表示本次完成了首次初始化，false 表示复用先前初始化。
+ * 幂等初始化 google.accounts.id，强制 auto_select: false、默认 cancel_on_tap_outside: false。
+ * - 当 clientId / nonce / promptParentId 与上次完全一致时复用并返回 false；
+ * - 当事务刷新导致 nonce 或挂载锚点变化时安全重新 initialize 并返回 true，避免 SPA 切换后校验失败或永久死锁。
  */
 export function initializeGoogleIdOnce(config: {
   clientId: string;
   nonce?: string;
   context?: "signin" | "signup" | "use";
   cancelOnTapOutside?: boolean;
+  promptParentId?: string;
   callback: (resp: GoogleCredentialResponse) => void;
 }): boolean {
   const idApi = typeof window !== "undefined" ? window.google?.accounts?.id : undefined;
@@ -146,16 +149,22 @@ export function initializeGoogleIdOnce(config: {
     throw new Error("未检测到 Google Identity Services 接口");
   }
   activeCredentialHandler = config.callback;
-  if (initializedClientId !== null) {
+  if (
+    initializedClientId === config.clientId &&
+    initializedNonce === config.nonce &&
+    initializedPromptParentId === config.promptParentId
+  ) {
     return false;
   }
   initializedClientId = config.clientId;
   initializedNonce = config.nonce;
+  initializedPromptParentId = config.promptParentId;
   idApi.initialize({
     client_id: config.clientId,
     ...(config.nonce ? { nonce: config.nonce } : {}),
     auto_select: false,
-    cancel_on_tap_outside: config.cancelOnTapOutside ?? true,
+    cancel_on_tap_outside: config.cancelOnTapOutside ?? false,
+    ...(config.promptParentId ? { prompt_parent_id: config.promptParentId } : {}),
     ...(config.context ? { context: config.context } : {}),
     callback: (resp) => {
       activeCredentialHandler?.(resp);
@@ -186,6 +195,7 @@ export function disableGoogleAutoSelect(): void {
 export function resetGoogleIdInitGuardForTest(): void {
   initializedClientId = null;
   initializedNonce = undefined;
+  initializedPromptParentId = undefined;
   activeCredentialHandler = null;
 }
 

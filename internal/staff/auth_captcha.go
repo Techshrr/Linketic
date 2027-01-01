@@ -92,11 +92,8 @@ func EnsureBootstrapSuperAdmin(ctx context.Context, s *Service, emailAddr, plain
 
 func (s *Service) resolveStaffPrincipal(r *http.Request) (StaffPrincipal, bool) {
 	var raw string
-	for _, name := range []string{s.staffSessionCookie(), httpapi.StaffSessionCookieName, StaffSessionDevName} {
-		if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
-			raw = strings.TrimSpace(c.Value)
-			break
-		}
+	if c, err := r.Cookie(s.staffSessionCookie()); err == nil && strings.TrimSpace(c.Value) != "" {
+		raw = strings.TrimSpace(c.Value)
 	}
 	if raw == "" {
 		return StaffPrincipal{}, false

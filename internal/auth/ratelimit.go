@@ -2,7 +2,6 @@ package auth
 
 import (
 	"fmt"
-	"net"
 	"net/http"
 	"time"
 
@@ -15,9 +14,9 @@ import (
 )
 
 func clientIPKey(r *http.Request) string {
-	host := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && h != "" {
-		host = h
+	host := httpapi.ClientIP(r)
+	if host == "" {
+		host = r.RemoteAddr
 	}
 	return crypto.SHA256Hex([]byte(host))[:24]
 }

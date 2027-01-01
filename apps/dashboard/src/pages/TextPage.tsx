@@ -41,8 +41,7 @@ function validateJsonWithLineCol(raw: string): { ok: true } | { ok: false; messa
     JSON.parse(raw);
     return { ok: true };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "JSON 语法错误";
-    // 尝试从 V8 报错中解析 position 转换为行/列号
+    const msg = err instanceof Error ? err.message : "";
     const posMatch = msg.match(/position\s+(\d+)/i);
     if (posMatch && posMatch[1]) {
       const pos = Number(posMatch[1]);
@@ -50,13 +49,13 @@ function validateJsonWithLineCol(raw: string): { ok: true } | { ok: false; messa
       const lines = upTo.split("\n");
       const line = lines.length;
       const col = (lines[lines.length - 1] ?? "").length + 1;
-      return { ok: false, message: `JSON 语法错误（第 ${line} 行，第 ${col} 列）：${msg}` };
+      return { ok: false, message: `JSON 语法错误（第 ${line} 行，第 ${col} 列），请检查括号、引号或逗号。` };
     }
     const lineColMatch = msg.match(/line\s+(\d+)\s+column\s+(\d+)/i);
     if (lineColMatch) {
-      return { ok: false, message: `JSON 语法错误（第 ${lineColMatch[1]} 行，第 ${lineColMatch[2]} 列）：${msg}` };
+      return { ok: false, message: `JSON 语法错误（第 ${lineColMatch[1]} 行，第 ${lineColMatch[2]} 列），请检查括号、引号或逗号。` };
     }
-    return { ok: false, message: `JSON 语法错误：${msg}` };
+    return { ok: false, message: "JSON 语法错误，请检查格式是否符合规范。" };
   }
 }
 
@@ -106,16 +105,29 @@ export function TextPage() {
     if (preferred) setDomainId(preferred.id);
   }, [domainId, shortDomains]);
 
-  // 创建后若仍在安全审核中，自动轮询
+  // 创建后若仍在安全审核中，受控有限次轮询并在失败时提示
   useEffect(() => {
     if (!created || !wid || created.review !== "pending") return;
     let cancelled = false;
+    let attempts = 0;
+    const maxAttempts = 20;
     const timer = window.setInterval(async () => {
+      attempts += 1;
       try {
         const latest = await fetchResourceDetail(wid, created.id);
         if (!cancelled) setCreated(latest.data);
-      } catch {
-        // 忽略偶发错误
+        if (latest.data.review !== "pending") {
+          window.clearInterval(timer);
+        }
+      } catch (err) {
+        if (attempts >= 3 && !cancelled) {
+          window.clearInterval(timer);
+          setError(`刷新审核状态失败：${formatApiError(err)}，请稍后前往管理详情核对。`);
+        }
+        return;
+      }
+      if (attempts >= maxAttempts) {
+        window.clearInterval(timer);
       }
     }, 1500);
     return () => {
@@ -319,15 +331,35 @@ export function TextPage() {
 
               <Field label="发布域名">
                 {(props) => (
-                  <Select
-                    {...props}
-                    value={domainId}
-                    onChange={(e) => setDomainId(e.target.value)}
-                  >
-                    {shortDomains.map((d) => (
-                      <option key={d.id} value={d.id}>{d.hostname}</option>
-                    ))}
-                  </Select>
+                  <div className="space-y-1.5">
+                    <Select
+                      {...props}
+                      disabled={domainsQuery.isLoading || domainsQuery.isError || shortDomains.length === 0}
+                      value={domainId}
+                      onChange={(e) => setDomainId(e.target.value)}
+                    >
+                      {shortDomains.length === 0 ? (
+                        <option value="">
+                          {domainsQuery.isError ? "域名加载失败" : domainsQuery.isLoading ? "加载中…" : "暂无可用短链域名"}
+                        </option>
+                      ) : null}
+                      {shortDomains.map((d) => (
+                        <option key={d.id} value={d.id}>{d.hostname}</option>
+                      ))}
+                    </Select>
+                    {domainsQuery.isError ? (
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--danger)]" role="alert">
+                        <span>域名列表加载失败：{formatApiError(domainsQuery.error)}</span>
+                        <button
+                          type="button"
+                          className="font-medium text-[var(--accent-ink)] underline underline-offset-2"
+                          onClick={() => void domainsQuery.refetch()}
+                        >
+                          重试
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
                 )}
               </Field>
             </div>

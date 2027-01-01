@@ -500,7 +500,7 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	}
 	var input StaffRefundInput
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
-		httpapi.WriteBadRequest(w, r, "退款参数无效："+err.Error(), nil)
+		httpapi.WriteBadRequest(w, r, "退款参数无效，请核对字段名称与类型。", nil)
 		return
 	}
 	reason := strings.TrimSpace(input.Reason)
@@ -528,6 +528,7 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 	errTopupCreditDest := errors.New("topup_refund_credit_forbidden")
 	errNotPaid := errors.New("invoice_not_paid")
 	errIdempConflict := errors.New("idempotency_conflict")
+	errExternalRefundUnsupported := errors.New("external_refund_unsupported")
 	var finalState string
 	var isDuplicate bool
 	providerRef := "staff_re_" + reqIDKey
@@ -555,15 +556,16 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 
-		// AT-059 幂等重放：优先按 idempotency_key 查重（兼容旧 provider_ref = 'staff_re_' || request_id）
+		// AT-059 幂等重放：优先按 idempotency_key 查重并比对账单、金额与退款去向
 		var existingInvID uuid.UUID
 		var existingAmt int64
+		var existingDest string
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT invoice_id, amount_minor FROM refunds
+			SELECT invoice_id, amount_minor, COALESCE(destination, 'original') FROM refunds
 			WHERE idempotency_key = $1 OR provider_ref = $2
 			LIMIT 1
-		`, reqIDKey, providerRef).Scan(&existingInvID, &existingAmt); err == nil {
-			if existingInvID != invID || existingAmt != input.AmountMinor {
+		`, reqIDKey, providerRef).Scan(&existingInvID, &existingAmt, &existingDest); err == nil {
+			if existingInvID != invID || existingAmt != input.AmountMinor || !strings.EqualFold(existingDest, dest) {
 				return errIdempConflict
 			}
 			finalState = status
@@ -665,13 +667,21 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			rt := s.Settings.EffectivePayments(r.Context())
 			allowExternalRefund = rt.EffectiveMode == "live" && !rt.EnvLocked
 		}
-		if dest == "original" && allowExternalRefund && s.StripeRefund != nil && refundTargetRef != "" && isStripeRefundableInvoice(invProviderRef, invPayMethod) {
-			extRef, err := s.StripeRefund(r.Context(), refundTargetRef, input.AmountMinor, reason, reqIDKey)
-			if err != nil {
-				return err
-			}
-			if extRef != "" {
-				actualRefundRef = extRef
+		if dest == "original" && allowExternalRefund {
+			if isStripeRefundableInvoice(invProviderRef, invPayMethod) {
+				if s.StripeRefund == nil || refundTargetRef == "" {
+					return errExternalRefundUnsupported
+				}
+				extRef, err := s.StripeRefund(r.Context(), refundTargetRef, input.AmountMinor, reason, reqIDKey)
+				if err != nil {
+					return err
+				}
+				if extRef != "" {
+					actualRefundRef = extRef
+				}
+			} else if strings.EqualFold(strings.TrimSpace(invPayMethod), "alipay") || strings.EqualFold(strings.TrimSpace(invPayMethod), "wechat_pay") {
+				// 支付宝/微信支付尚未接入自动原路退款 API，禁止跳过网关直接标记为已原路退回
+				return errExternalRefundUnsupported
 			}
 		}
 
@@ -686,11 +696,11 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 		}
 		if tag.RowsAffected() == 0 {
 			if qErr := pgtx.QueryRow(r.Context(), `
-				SELECT invoice_id, amount_minor FROM refunds
+				SELECT invoice_id, amount_minor, COALESCE(destination, 'original') FROM refunds
 				WHERE idempotency_key = $1 OR provider_ref = $2
 				LIMIT 1
-			`, reqIDKey, actualRefundRef).Scan(&existingInvID, &existingAmt); qErr == nil {
-				if existingInvID != invID || existingAmt != input.AmountMinor {
+			`, reqIDKey, actualRefundRef).Scan(&existingInvID, &existingAmt, &existingDest); qErr == nil {
+				if existingInvID != invID || existingAmt != input.AmountMinor || !strings.EqualFold(existingDest, dest) {
 					return errIdempConflict
 				}
 			}
@@ -791,7 +801,11 @@ func (s *Service) HandleRefundInvoice(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(txErr, errIdempConflict) {
-			httpapi.WriteConflict(w, r, "idempotency_conflict", "退款请求编号冲突", "同一 request_id 不可用于不同的账单或金额。")
+			httpapi.WriteConflict(w, r, "idempotency_conflict", "退款请求编号冲突", "同一 request_id 不可用于不同的账单、金额或退款去向。")
+			return
+		}
+		if errors.Is(txErr, errExternalRefundUnsupported) {
+			httpapi.WriteConflict(w, r, "external_refund_unsupported", "暂不支持自动原路退回", "该支付渠道尚未就绪自动原路退款接口，请改选「退回账号余额」或在商户后台核实退回。")
 			return
 		}
 		if errors.Is(txErr, errTopupCreditDest) {

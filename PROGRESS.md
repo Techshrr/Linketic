@@ -1,5 +1,30 @@
 # 实施进度
 
+## 2027-01-01 · v1.6.1 全局深度审计、One Tap 自锁根治、主题顶栏精简、认证页骨架与右侧展示区后台可配（分支 `fix/v1.6.1-onetap-theme-auth-links`，Schema `v15`）
+
+基于 `main`（`2cfb826c01026cc54324ee20b5fbe44bcb3d3a3a`，`v1.6.0` 发布后更新日志同步提交），`VERSION=1.6.1`（纯 LF 6 字节），PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 Go/npm 依赖；复用 `appearance` JSONB 扩展认证页右侧展示区 `auth_stage`）。
+
+- **6 项用户核心反馈根治**：
+  - 移除全站冗余「恢复站点默认 / 恢复跟随系统 / 重置」按钮（`ThemeToggle` 默认 `showReset=false`、`DashboardShell` 去重），保留外观锁与深浅主题切换。
+  - 根治 Google One Tap 跨子域自锁：`cancel_on_tap_outside: false`、停止在 `isSkippedMoment` 写入跨子域 `.linketic.com` `dismiss` Cookie、启动时清理历史残留 `dismiss` Cookie 并加 `; Secure`、修复 `googleGis` nonce 死锁与 `!tx` 永久锁死、移除会误杀弹窗的 `onFocusCapture`/`onInputCapture`、修复 `LoginPage` hash 清理 `useEffect` 缺 `[]` 依赖。
+  - 统一认证页 4 类链接字体颜色（「直接登录」「注册新账号」「返回登录」「前往登录」统一使用 `text-[var(--accent-ink)]`：浅色 `rgb(29, 78, 216)` 对比度 6.7:1，深色 `rgb(96, 165, 250)` 对比度 7.83:1）。
+  - 认证页 1:1 骨架屏与零跳动（`AuthFormSkeleton` 4 变体、`StaffLoginPage` 骨架、`.lk-auth-form-skeleton`、桌面端顶对齐、并行预取 `meta`/`captcha/config` 且禁用验证码时不渲染假占位；动画落定后 `121px → 121px`，`delta=0px`）。
+  - 认证页右侧展示区（`AuthProductStage`）后台可配：后端 `internal/settings/appearance.go` 新增 `auth_stage`，Admin `/settings/appearance` 提供 CRUD/隐藏/重置，默认预览域名动态读取 `short_host`（零 `go.acme.cn` / `s.brand.cn` 硬编码）。
+  - 顶栏实体不透明底色：`.adm-topbar`、`.adm-auth-header`、`.dash-topbar`、`.dash-auth-header`、`.lk-auth-header` 滚动时均保持 `alpha === 1` 不透底。
+- **Wave 1 全局深度审计与 P1/P2/P3 全量修复**：
+  - 后端与契约（`60d9224`）：`bootstrap.js` 主题键优先级（`lk_theme_pref`/`linketic-theme-pref` 优先于旧 `lk_theme`）、代理 IP 与 Cookie 跨环境防回落、TOTP 重放与解绑竞态、重置密码 Argon2id 限流、上传完成/中止竞态、举报 `review_of` 与工单审批权限、Stripe 动态退款闭包/并发/回调幂等、`edge-router` 亮暗 Logo 匹配与缓存边界、`geoip` 防伪造、SNS 证书域名校验、Cloudflare `GET`-before-`POST`、中文错误映射、`openapi.yaml`/`operations.csv`/`schema.d.ts`（255 ops）同步。
+  - 官网与 UI（`ef12b13`）：修复 8 处深浅色 WCAG AA 对比度、`SiteHeader`/`BrandAssetsContext` 覆盖缺陷、`BaseLayout` `theme-color`、`CaptchaWidget` `AbortController`、`LegalDocPage` 骨架 `role="status"`、`sitemap.xml` `noIndex`、过期文案。
+  - 控制台与运营后台（`5159e38`）：`applyDocumentTheme(..., source)` 防自动主题误写用户偏好、`StaffAuthProvider` 登出清理 `queryClient`、`BioPage` 只读拦截、`StaffModulePage` 权限与退款模式、`BillingPage`/`OverviewPage` 报错态、申诉状态、StepUp 提交态与多页面健壮性加固。
+  - 运维脚本与发行门禁（`099e0e0` + `7fa5519`）：加固 `linketicctl`/`linketic-upgrade.sh`/`docker-ctl.sh`（动态回滚兼容矩阵与 `MANAGED_BAK_TMP` 安全恢复）、清理 `docker-compose.base.yml`/`gateway.yml` 空覆盖、`install.sh`（`0600` `.env` + `.env.migrate` 分离）、systemd `ReadWritePaths`、`Caddyfile` 剥离 `CF-Connecting-IP` 与支付宝/微信回调、`verify-release-artifacts.mjs` `/app/rights` 哈希校验与 `images-manifest.json` 兼容；新增 `tests/release/test_v161_ops_fixes.mjs` 并同步 `compliance/inventory.json`、`README.md`、`THIRD-PARTY-NOTICES.md`、`candidate.json` 与 21 份 `docs/operator/*.md`（`8e0ca4d`）。
+  - R1→R2 缺陷收口（`69b1eae`）：修复 D1（`internal/staff/v117_remediation_test.go` 重复 `sso_subject` → `p16-rev3-`）、D2（`tests/release/test_docker_release_gate.mjs` 补齐 `002_analytics_status_geo.sql`）、D3（`OverviewPage.tsx` 报错时隐藏空 `.lk-kpi-strip` 与误导性空态/0项）、D4（`BillingPage.tsx` 报错态隐藏「暂无账单记录」且刷新时不闪烁清表）、D5（`BioPage.tsx` 只读角色空态文案）。
+- **`/login` 冷启动实测（`scratch\v161-login-metrics.json`）**：`jsCount: 5`、`rawTotalBytes: 563,284 B`、`gzipTotalBytes: 173,365 B`、`apiCounts: { meta: 1, captcha/config: 1, bootstrap: 1 }`，HTML 预加载零重型图表/QR/Markdown/拖拽/地图包。
+- **独立验收（`qa-v161` R2 最终裁决：`GO`，HEAD `69b1eae`，P0: 0 / P1: 0 / P2: 0 / P3: 0）**：
+  - 工程门禁：`pnpm -r lint/typecheck/build`（5/5，官网 36 页）、`qa/validate.py`（255 ops）、`route_parity_check.mjs`、`m0_static_audit.mjs`、TS 单测 **43/43**、`test_html_hygiene.mjs` **3/3**、手册测试 **10/10**、`validate-changelog.mjs --strict-candidate`、`test_changelog.mjs` **8/8**、`python scripts/rights-inventory.py` 清单一致。
+  - Go 与隔离 DB（PG16/Redis7/Mailpit）：`goose up v15`（77 表）、`db-smoke.sql`、双次幂等 seed、`gofmt`/`go vet`/`go build` 全绿；R1 全量 + R2 `internal/staff`（**90/90 pass**）等效 **43 包（32 pass / 0 fail / 11 无测试）、463 pass / 0 fail / 1 skip**（唯一跳过：`TestConsumerRetainsOnClickHouseFailure`）。
+  - 发行与 Docker 脚本：`test_docker_release_gate.mjs` **5/5**、`test_v161_ops_fixes` **8/8**、`test_v155_upgrade_scripts` **11/11**、`test_docker_ctl_02_03_04` **16/16**、`test_docker_ctl_a1_a2_a3_b1` **10/10**、`test_docker_ctl_pr17_r1_r6` **8/8**、`test_frontend_lint` **8/8**、`upgrade-drill.mjs` PASS。
+  - Playwright 浏览器实测：R1 32 组合 + 后台零重置按钮、真实 `core-api` 下 `bootstrap.js` 暗色优先级、One Tap 全场景、4 链接 RGB 完全一致、骨架屏零跳动、Admin `auth_stage` CRUD/权限与实体顶栏、`v153-pricing-footer` 与 `v154-layout-footer-social` 全绿；R2 复验 D3/D4/D5 全绿并覆盖更新 3 张截图；零 `lk-v161-*` 残留，4 个 `openforum-*` 容器健康运行。
+  - 未验证项：`TestConsumerRetainsOnClickHouseFailure` 跳过（本地未缓存 ClickHouse 镜像）；Windows `CGO_ENABLED=0` 未跑 `-race`（留 Linux CI）；真实 Google FedCM 弹窗、真实 PID 1 systemd 虚拟机、真实宝塔/1Panel Web 面板及生产服务器未联调。
+
 ## 2026-12-31 · v1.6.0 私仓复核与优化：缺陷修复、站点外观跨站主题同步、认证页精修、Google One Tap 分页门控、登录冷启动拆包与 Docker 专项补测（分支 `feat/v1.6.0-private-review-optimization`，Schema `v15`）
 
 基于 `main`（`0d4c39304e51982515cf08234b7ea1f1daf0bdc7`，`v1.5.6` 发布后更新日志同步提交），`VERSION=1.6.0`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 Go/npm 依赖；复用现有 JSONB 持久化站点外观与 One Tap 分页面配置）。

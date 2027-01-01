@@ -16,6 +16,7 @@ import {
   saveExplicitUserTheme,
   syncThemeCookie,
   type SiteAppearancePolicy,
+  type ThemeChangeSource,
   type ThemeMode,
   type ThemeScope,
 } from "../utils/theme";
@@ -33,6 +34,7 @@ type DocumentWithViewTransition = Document & {
 
 function applyThemeWithTransition(
   next: ThemeMode,
+  source: ThemeChangeSource,
   persist: () => void,
   onAfterState: () => void,
 ) {
@@ -43,7 +45,7 @@ function applyThemeWithTransition(
 
   if (reducedMotion) {
     persist();
-    applyDocumentTheme(next, true);
+    applyDocumentTheme(next, true, source);
     onAfterState();
     return;
   }
@@ -55,7 +57,7 @@ function applyThemeWithTransition(
       const transition = doc.startViewTransition(() => {
         flushSync(() => {
           persist();
-          applyDocumentTheme(next, true);
+          applyDocumentTheme(next, true, source);
           onAfterState();
         });
       });
@@ -80,7 +82,7 @@ function applyThemeWithTransition(
     }, SWITCH_DURATION_MS);
   }
   persist();
-  applyDocumentTheme(next, true);
+  applyDocumentTheme(next, true, source);
   onAfterState();
 }
 
@@ -100,7 +102,7 @@ export function ThemeToggle({
   className,
   scope,
   sitePolicy,
-  showReset = true,
+  showReset = false,
   onReset,
 }: ThemeToggleProps) {
   const [effectiveScope, setEffectiveScope] = useState<ThemeScope>(scope ?? "site");
@@ -114,7 +116,7 @@ export function ThemeToggle({
   const policyAllowSwitch = sitePolicy?.allow_user_theme_switch;
 
   const syncFromSource = useCallback(
-    (emitIfChanged: boolean) => {
+    (emitIfChanged: boolean, sourceOverride?: ThemeChangeSource) => {
       const nextScope = scope ?? detectThemeScope();
       const policyOverride =
         policyThemeDefault !== undefined && policyAllowSwitch !== undefined
@@ -136,7 +138,12 @@ export function ThemeToggle({
       setLocked(state.locked);
 
       if (currentDom !== state.effectiveTheme) {
-        applyDocumentTheme(state.effectiveTheme, emitIfChanged);
+        const resolvedSource: ThemeChangeSource =
+          sourceOverride ??
+          (state.source === "policy_locked" || state.source === "policy_default"
+            ? "policy"
+            : "system");
+        applyDocumentTheme(state.effectiveTheme, emitIfChanged, resolvedSource);
       }
       return state;
     },
@@ -178,7 +185,7 @@ export function ThemeToggle({
             event.key === SITE_APPEARANCE_STORAGE_KEY ||
             event.key === null;
       if (!relevant) return;
-      syncFromSource(true);
+      syncFromSource(true, event.key === SITE_APPEARANCE_STORAGE_KEY ? "policy" : "system");
     };
 
     let observer: MutationObserver | null = null;
@@ -211,7 +218,7 @@ export function ThemeToggle({
     }
     const mql = window.matchMedia("(prefers-color-scheme: dark)");
     const onSystemChange = () => {
-      syncFromSource(true);
+      syncFromSource(true, "system");
     };
     if (typeof mql.addEventListener === "function") {
       mql.addEventListener("change", onSystemChange);
@@ -244,6 +251,7 @@ export function ThemeToggle({
 
     applyThemeWithTransition(
       next,
+      "user",
       () => {
         saveExplicitUserTheme(next, targetScope);
       },
@@ -269,6 +277,7 @@ export function ThemeToggle({
     const nextState = readResolvedThemeState(targetScope, policyOverride);
     applyThemeWithTransition(
       nextState.effectiveTheme,
+      "reset",
       () => {
         // 已清除新旧显式偏好，绝不把自动解析值回写为手选值
       },

@@ -155,24 +155,54 @@ const createBioHtml = highlightCodeToHtml(createBioExample, "json");
     </div>
   </div>
   <script>
+    async function copyBlockText(text: string): Promise<boolean> {
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch {
+          // 回退传统选中复制
+        }
+      }
+      if (typeof document.execCommand === "function") {
+        try {
+          const textarea = document.createElement("textarea");
+          textarea.value = text;
+          textarea.setAttribute("readonly", "");
+          textarea.style.position = "fixed";
+          textarea.style.opacity = "0";
+          textarea.style.pointerEvents = "none";
+          document.body.appendChild(textarea);
+          textarea.focus();
+          textarea.select();
+          const ok = document.execCommand("copy");
+          document.body.removeChild(textarea);
+          return ok;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+
     document.querySelectorAll<HTMLButtonElement>("[data-copy-block]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const container = btn.closest(".dev-terminal") ?? btn.parentElement;
         const code = container?.querySelector("code")?.textContent ?? "";
         if (!code) return;
-        const done = () => {
-          btn.textContent = "已复制 ✓";
-          btn.dataset.copied = "true";
+        void copyBlockText(code).then((ok) => {
+          btn.textContent = ok ? "已复制 ✓" : "复制失败";
+          btn.dataset.copied = ok ? "true" : "false";
+          btn.setAttribute(
+            "aria-label",
+            ok ? "已复制到剪贴板" : "复制失败，请手动选中复制",
+          );
           window.setTimeout(() => {
             btn.textContent = "复制";
             delete btn.dataset.copied;
+            btn.removeAttribute("aria-label");
           }, 1800);
-        };
-        if (navigator.clipboard?.writeText) {
-          void navigator.clipboard.writeText(code).then(done, done);
-        } else {
-          done();
-        }
+        });
       });
     });
   </script>

@@ -53,7 +53,8 @@ export function MembersPage() {
 
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"admin" | "member" | "viewer">("member");
-  const [msg, setMsg] = useFeedback<{ tone: "ok" | "danger"; text: string }>();
+  const [inviting, setInviting] = useState(false);
+  const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [removeTarget, setRemoveTarget] = useState<MemberItem | null>(null);
 
   useEffect(() => {
@@ -113,15 +114,27 @@ export function MembersPage() {
 
   const handleInvite = async (event: FormEvent) => {
     event.preventDefault();
-    if (!inviteEmail.trim()) return;
+    const trimmed = inviteEmail.trim();
+    if (!trimmed) {
+      setMsg({ tone: "warn", text: "请输入要邀请的成员电子邮箱。" });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+      setMsg({ tone: "warn", text: "请输入有效的电子邮箱格式，例如 colleague@example.com。" });
+      return;
+    }
+    if (inviting) return;
+    setInviting(true);
     setMsg(null);
     try {
-      await createInvitation(wid, inviteEmail.trim(), inviteRole);
+      await createInvitation(wid, trimmed, inviteRole);
       setInviteEmail("");
       await invitesQuery.refetch();
       setMsg({ tone: "ok", text: "已发送成员邀请（7 天有效）。" });
     } catch (err) {
       setMsg({ tone: "danger", text: formatApiError(err) });
+    } finally {
+      setInviting(false);
     }
   };
 
@@ -187,7 +200,13 @@ export function MembersPage() {
                       )}
                     </Field>
                   </div>
-                  <Button type="submit" variant="primary" disabled={isSeatsFull}>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    pending={inviting}
+                    loadingLabel="发送中…"
+                    disabled={isSeatsFull || inviting}
+                  >
                     {isSeatsFull ? "席位已满" : "发送邀请"}
                   </Button>
                 </form>
@@ -216,7 +235,16 @@ export function MembersPage() {
 
           {membersQuery.isError ? (
             <div className="py-8">
-              <EmptyState kind="error" title="加载成员列表失败" description={formatApiError(membersQuery.error)} />
+              <EmptyState
+                kind="error"
+                title="加载成员列表失败"
+                description={formatApiError(membersQuery.error)}
+                action={
+                  <Button variant="secondary" onClick={() => void membersQuery.refetch()}>
+                    重试
+                  </Button>
+                }
+              />
             </div>
           ) : membersQuery.isLoading ? (
             <TableSkeleton rows={4} cols={4} />
@@ -297,7 +325,16 @@ export function MembersPage() {
 
           {invitesQuery.isError ? (
             <div className="py-6">
-              <EmptyState kind="error" title="加载邀请列表失败" description={formatApiError(invitesQuery.error)} />
+              <EmptyState
+                kind="error"
+                title="加载邀请列表失败"
+                description={formatApiError(invitesQuery.error)}
+                action={
+                  <Button variant="secondary" onClick={() => void invitesQuery.refetch()}>
+                    重试
+                  </Button>
+                }
+              />
             </div>
           ) : invitesQuery.isLoading ? (
             <TableSkeleton rows={2} cols={3} />
@@ -526,7 +563,24 @@ export function AuditPage() {
 
         {auditQuery.isError ? (
           <div className="py-10">
-            <EmptyState kind="forbidden" title="无法读取审计日志" description={formatApiError(auditQuery.error)} />
+            <EmptyState
+              kind={
+                auditQuery.error instanceof ApiError && auditQuery.error.status === 403
+                  ? "forbidden"
+                  : "error"
+              }
+              title={
+                auditQuery.error instanceof ApiError && auditQuery.error.status === 403
+                  ? "无权查看审计日志"
+                  : "读取审计日志失败"
+              }
+              description={formatApiError(auditQuery.error)}
+              action={
+                <Button variant="secondary" onClick={() => void auditQuery.refetch()}>
+                  重试
+                </Button>
+              }
+            />
           </div>
         ) : auditQuery.isLoading ? (
           <TableSkeleton rows={6} cols={4} />

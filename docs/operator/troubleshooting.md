@@ -1,4 +1,4 @@
-# Linketic v1.6.0 · 常见问题与故障排查手册（18 项高频故障）
+# Linketic v1.6.1 · 常见问题与故障排查手册（18 项高频故障）
 
 > 每一项均给出：**检查位置 → 正常输出 → 修复步骤 → 修复后验证**。排查时切勿把含密码的 `.env`、完整 `POSTGRES_DSN` 或用户令牌粘贴到聊天或工单中。
 
@@ -54,9 +54,9 @@
 
 ### 9. Google 登录/One Tap 失败、不弹出或 Turnstile 验证不通过
 - **检查位置**：浏览器 Console 报错、Google Cloud OAuth 凭据页、后台「基础与品牌」四态提示与 Cloudflare Turnstile「主机名管理」。
-- **正常输出**：Google 登录按钮与 Turnstile 正常加载并完成校验（One Tap 在无痕、屏蔽第三方 Cookie/FedCM、刚关闭弹窗 10 分钟冷却期内或主动退出登录后不自动弹出，属于正常保护）。
+- **正常输出**：Google 登录按钮与 Turnstile 正常加载并完成校验（One Tap 在无痕、屏蔽第三方 Cookie/FedCM 或主动退出登录/跨站接力短时抑制期间不自动弹出；关闭弹窗已不再写入冷却锁）。
 - **修复步骤**：
-  - **Google OAuth 与 One Tap**：在 Google 控制台「已获授权的 JavaScript 来源（Authorized JavaScript origins）」精确填入 **`https://app.<主域>`**（无末尾斜杠）；**若开启了官网首页 One Tap 展示，还须一并添加 `https://www.<主域>`**。在后台核对是否已勾选目标页面（`home` / `login` / `register`）且注册未暂停；若 One Tap 处于冷却期，可直接使用普通 Google 登录按钮或邮箱密码登录。
+  - **Google OAuth 与 One Tap**：在 Google 控制台「已获授权的 JavaScript 来源（Authorized JavaScript origins）」精确填入 **`https://app.<主域>`**（无末尾斜杠）；**若开启了官网首页 One Tap 展示，还须一并添加 `https://www.<主域>`**。在后台核对是否已勾选目标页面（`home` / `login` / `register`）且注册未暂停；若从 `v1.6.0` 升级且浏览器仍保留旧版 `lk_onetap_suppress=dismiss` 冷却 Cookie，清一次站点 Cookie 或用无痕窗口即可立即验证弹窗。普通 Google 登录按钮与邮箱密码登录始终独立可用。
   - **Cloudflare Turnstile**：在「主机名管理」中必须同时放行 **`app.<主域>`、`admin.<主域>`、`www.<主域>`** 三个子域名（仅填根域名不会自动放行独立子域）。
 - **修复后验证**：刷新对应页面重试，若第三方人机验证异常可在后台 `/settings/captcha` 一键切回「内置图形验证码」。
 

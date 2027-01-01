@@ -2237,12 +2237,59 @@ export function PaymentsSettingsPage() {
 /* ============================================================================
  * 站点外观设置（/settings/appearance）
  * ============================================================================ */
+interface AuthStageGuaranteeConfig {
+  title: string;
+  desc: string;
+}
+
+interface AuthStageConfigData {
+  enabled: boolean;
+  badge: string;
+  headline: string;
+  description: string;
+  preview_host: string;
+  preview_path: string;
+  guarantees: AuthStageGuaranteeConfig[];
+}
+
 interface SiteAppearanceSettingsData {
   theme_default: ThemePreference;
   allow_user_theme_switch: boolean;
+  auth_stage?: Partial<AuthStageConfigData>;
   version?: number;
   updated_at?: string;
   runtime_meta?: SettingsRuntimeMeta;
+}
+
+const DEFAULT_AUTH_STAGE_CONFIG: AuthStageConfigData = {
+  enabled: true,
+  badge: "",
+  headline: "",
+  description: "",
+  preview_host: "",
+  preview_path: "",
+  guarantees: [
+    { title: "", desc: "" },
+    { title: "", desc: "" },
+    { title: "", desc: "" },
+  ],
+};
+
+function normalizeAuthStageConfig(raw?: Partial<AuthStageConfigData> | null): AuthStageConfigData {
+  const list = Array.isArray(raw?.guarantees) ? raw!.guarantees.slice(0, 3) : [];
+  const guarantees: AuthStageGuaranteeConfig[] = [0, 1, 2].map((idx) => ({
+    title: typeof list[idx]?.title === "string" ? list[idx]!.title : "",
+    desc: typeof list[idx]?.desc === "string" ? list[idx]!.desc : "",
+  }));
+  return {
+    enabled: typeof raw?.enabled === "boolean" ? raw.enabled : true,
+    badge: typeof raw?.badge === "string" ? raw.badge : "",
+    headline: typeof raw?.headline === "string" ? raw.headline : "",
+    description: typeof raw?.description === "string" ? raw.description : "",
+    preview_host: typeof raw?.preview_host === "string" ? raw.preview_host : "",
+    preview_path: typeof raw?.preview_path === "string" ? raw.preview_path : "",
+    guarantees,
+  };
 }
 
 const THEME_DEFAULT_LABEL: Record<ThemePreference, string> = {
@@ -2258,6 +2305,9 @@ export function SiteAppearanceSettingsPage() {
 
   const [themeDefault, setThemeDefault] = useState<ThemePreference>("system");
   const [allowUserSwitch, setAllowUserSwitch] = useState(true);
+  const [authStage, setAuthStage] = useState<AuthStageConfigData>(() =>
+    normalizeAuthStageConfig(DEFAULT_AUTH_STAGE_CONFIG),
+  );
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [feedback, setFeedback] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
@@ -2275,7 +2325,20 @@ export function SiteAppearanceSettingsPage() {
     setAllowUserSwitch(
       typeof d.allow_user_theme_switch === "boolean" ? d.allow_user_theme_switch : true,
     );
+    setAuthStage(normalizeAuthStageConfig(d.auth_stage));
   }, [query.data]);
+
+  const buildAuthStagePayload = (cfg: AuthStageConfigData): AuthStageConfigData => ({
+    enabled: cfg.enabled,
+    badge: cfg.badge.trim(),
+    headline: cfg.headline.trim(),
+    description: cfg.description.trim(),
+    preview_host: cfg.preview_host.trim(),
+    preview_path: cfg.preview_path.trim(),
+    guarantees: cfg.guarantees
+      .slice(0, 3)
+      .map((item) => ({ title: item.title.trim(), desc: item.desc.trim() })),
+  });
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -2288,6 +2351,7 @@ export function SiteAppearanceSettingsPage() {
         body: JSON.stringify({
           theme_default: themeDefault,
           allow_user_theme_switch: allowUserSwitch,
+          auth_stage: buildAuthStagePayload(authStage),
         }),
       });
       await query.refetch();
@@ -2295,7 +2359,7 @@ export function SiteAppearanceSettingsPage() {
       toast.show({
         tone: "ok",
         title: "站点外观设置已保存",
-        message: "官网、认证页与用户控制台将按最新策略呈现默认外观。",
+        message: "官网、认证页与用户控制台将按最新策略呈现默认外观与认证页展示区。",
       });
       setFeedback({ tone: "ok", text: "站点外观设置已保存，前台页面刷新或同步后立即生效。" });
     } catch (err) {
@@ -2318,14 +2382,15 @@ export function SiteAppearanceSettingsPage() {
       setAllowUserSwitch(
         typeof next?.allow_user_theme_switch === "boolean" ? next.allow_user_theme_switch : true,
       );
+      setAuthStage(normalizeAuthStageConfig(next?.auth_stage));
       await query.refetch();
       void queryClient.invalidateQueries({ queryKey: ["staff", role ?? "anon", "overview"] });
       toast.show({
         tone: "ok",
         title: "已恢复默认站点外观",
-        message: "已重置为「跟随系统」且「允许用户切换外观」。",
+        message: "已重置为「跟随系统」「允许用户切换外观」及默认认证页展示区。",
       });
-      setFeedback({ tone: "ok", text: "已恢复为默认设置（跟随系统 + 允许用户切换外观）。" });
+      setFeedback({ tone: "ok", text: "已恢复为默认设置（跟随系统 + 允许用户切换外观 + 默认认证页展示区）。" });
     } catch (err) {
       setFeedback({ tone: "danger", text: err instanceof Error ? err.message : "恢复默认失败，请稍后重试。" });
     } finally {
@@ -2340,7 +2405,7 @@ export function SiteAppearanceSettingsPage() {
       ? "根据访客设备/操作系统的明暗偏好自动呈现浅色或深色。"
       : `统一呈现「${defaultLabel}」外观。`;
   const prefUserPreviewText = allowUserSwitch
-    ? "保留用户已保存的个人明暗偏好；若用户点击「恢复站点默认」，将立即回落至上方默认外观。"
+    ? "保留用户已保存的个人明暗偏好；若用户手动切换外观，将按最新选择实时生效。"
     : `暂时忽略并隐藏手动切换入口，所有访客统一呈现${themeDefault === "system" ? "跟随系统" : `「${defaultLabel}」`}外观（不会删除用户此前保存的个人偏好，重新允许切换后自动恢复）。`;
 
   return (
@@ -2415,7 +2480,7 @@ export function SiteAppearanceSettingsPage() {
                       <div>
                         <div className="text-sm font-medium text-[var(--fg)]">允许用户切换外观</div>
                         <div className="text-xs text-[var(--muted)]">
-                          关闭后将隐藏官网与用户控制台顶栏的明暗切换及重置按钮；不会删除用户已保存的偏好。
+                          关闭后将隐藏官网与用户控制台顶栏的明暗切换按钮；不会删除用户已保存的偏好。
                         </div>
                       </div>
                       <input
@@ -2461,6 +2526,164 @@ export function SiteAppearanceSettingsPage() {
                       <dd className="text-right text-[var(--fg)]">{prefUserPreviewText}</dd>
                     </div>
                   </dl>
+                </div>
+              </section>
+
+              <section className="adm-split-section">
+                <div className="adm-split-aside">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="adm-split-title">登录 / 注册页右侧展示区</h2>
+                    <StatusBadge
+                      tone={authStage.enabled ? "ok" : "neutral"}
+                      label={authStage.enabled ? "已启用" : "已隐藏"}
+                    />
+                  </div>
+                  <p className="adm-split-desc">
+                    自定义控制台登录、注册与安全校验页右侧产品展示卡的文案与示例短链；所有字段留空时自动回落平台默认简体中文文案与公开短链域名。
+                  </p>
+                </div>
+                <div className="adm-split-body">
+                  <label className="adm-toggle-row cursor-pointer border-b border-[var(--line)] pb-3">
+                    <div>
+                      <div className="text-sm font-medium text-[var(--fg)]">启用右侧展示区</div>
+                      <div className="text-xs text-[var(--muted)]">
+                        关闭后，登录与注册页将隐藏右侧展示栏并改为单栏居中布局。
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={!canEdit || resetting}
+                      checked={authStage.enabled}
+                      onChange={(e) =>
+                        setAuthStage((prev) => ({ ...prev, enabled: e.target.checked }))
+                      }
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                    />
+                  </label>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="顶部徽标" help="留空使用默认页面徽标">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit || resetting || !authStage.enabled}
+                          placeholder="例如：多租户内容分发控制台"
+                          value={authStage.badge}
+                          onChange={(e) =>
+                            setAuthStage((prev) => ({ ...prev, badge: e.target.value }))
+                          }
+                        />
+                      )}
+                    </Field>
+                    <Field label="主标题" help="留空使用默认主标题">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit || resetting || !authStage.enabled}
+                          placeholder="例如：品牌短链、文件与文本，一处安全分发"
+                          value={authStage.headline}
+                          onChange={(e) =>
+                            setAuthStage((prev) => ({ ...prev, headline: e.target.value }))
+                          }
+                        />
+                      )}
+                    </Field>
+                  </div>
+
+                  <Field label="副描述" help="留空使用默认副描述">
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canEdit || resetting || !authStage.enabled}
+                        placeholder="例如：登录控制台即可管理自定义域名、访问分析与安全访问策略。"
+                        value={authStage.description}
+                        onChange={(e) =>
+                          setAuthStage((prev) => ({ ...prev, description: e.target.value }))
+                        }
+                      />
+                    )}
+                  </Field>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="示例短链域名" help="留空自动使用平台短链域名（如 s.linketic.com）">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit || resetting || !authStage.enabled}
+                          placeholder="例如：s.linketic.com"
+                          value={authStage.preview_host}
+                          onChange={(e) =>
+                            setAuthStage((prev) => ({ ...prev, preview_host: e.target.value }))
+                          }
+                        />
+                      )}
+                    </Field>
+                    <Field label="示例短链路径" help="留空使用默认路径">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          disabled={!canEdit || resetting || !authStage.enabled}
+                          placeholder="例如：/launch-2026"
+                          value={authStage.preview_path}
+                          onChange={(e) =>
+                            setAuthStage((prev) => ({ ...prev, preview_path: e.target.value }))
+                          }
+                        />
+                      )}
+                    </Field>
+                  </div>
+
+                  <div className="space-y-3 border-t border-[var(--line)] pt-3">
+                    <div className="text-xs font-medium text-[var(--muted)]">
+                      保障卖点（最多 3 条，留空条目或字段自动回落默认文案）
+                    </div>
+                    {authStage.guarantees.map((item, idx) => (
+                      <div key={idx} className="grid gap-3 sm:grid-cols-2">
+                        <Field label={`卖点 ${idx + 1} 标题`}>
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              disabled={!canEdit || resetting || !authStage.enabled}
+                              placeholder={
+                                idx === 0
+                                  ? "TLS 1.3 自动签发与续期"
+                                  : idx === 1
+                                    ? "阅后即焚防预抓误毁"
+                                    : "多租户隔离与完整审计"
+                              }
+                              value={item.title}
+                              onChange={(e) =>
+                                setAuthStage((prev) => {
+                                  const next = prev.guarantees.map((g, i) =>
+                                    i === idx ? { ...g, title: e.target.value } : g,
+                                  );
+                                  return { ...prev, guarantees: next };
+                                })
+                              }
+                            />
+                          )}
+                        </Field>
+                        <Field label={`卖点 ${idx + 1} 描述`}>
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              disabled={!canEdit || resetting || !authStage.enabled}
+                              placeholder="留空使用默认说明"
+                              value={item.desc}
+                              onChange={(e) =>
+                                setAuthStage((prev) => {
+                                  const next = prev.guarantees.map((g, i) =>
+                                    i === idx ? { ...g, desc: e.target.value } : g,
+                                  );
+                                  return { ...prev, guarantees: next };
+                                })
+                              }
+                            />
+                          )}
+                        </Field>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </section>
 

@@ -183,8 +183,14 @@ export function FilesPage() {
 
       for (let partNum = 1; partNum <= totalParts; partNum++) {
         if (cancelMapRef.current.get(item.localId)) {
-          await abortUpload(wid, uploadId).catch(() => null);
-          updateItem(item.localId, { state: "cancelled" });
+          const aborted = await abortUpload(wid, uploadId)
+            .then(() => true)
+            .catch(() => false);
+          updateItem(item.localId, {
+            state: "cancelled",
+            error: aborted ? undefined : "取消请求未确认，请稍后刷新核对配额。",
+          });
+          void storageQuotaQuery.refetch();
           return;
         }
         const start = (partNum - 1) * partSize;
@@ -204,8 +210,14 @@ export function FilesPage() {
         let lastErr: unknown = null;
         for (let attempt = 0; attempt < 3 && !uploaded; attempt++) {
           if (cancelMapRef.current.get(item.localId)) {
-            await abortUpload(wid, uploadId).catch(() => null);
-            updateItem(item.localId, { state: "cancelled" });
+            const aborted = await abortUpload(wid, uploadId)
+              .then(() => true)
+              .catch(() => false);
+            updateItem(item.localId, {
+              state: "cancelled",
+              error: aborted ? undefined : "取消请求未确认，请稍后刷新核对配额。",
+            });
+            void storageQuotaQuery.refetch();
             return;
           }
           try {
@@ -253,6 +265,7 @@ export function FilesPage() {
       });
       setMsg({ tone: "ok", text: `文件「${item.file.name}」已上传，正在安全扫描。` });
       void filesQuery.refetch();
+      void storageQuotaQuery.refetch();
     } catch (err) {
       if (cancelMapRef.current.get(item.localId)) {
         updateItem(item.localId, { state: "cancelled", error: undefined });
@@ -509,7 +522,7 @@ export function FilesPage() {
                     {item.error ? (
                       <p className="text-xs leading-relaxed text-[var(--danger)]">{item.error}</p>
                     ) : null}
-                    {item.state === "cancelled" ? (
+                    {item.state === "cancelled" && !item.error ? (
                       <p className="text-xs text-[var(--muted)]">已取消本次上传并释放预占存储额度，可点击「重新上传」再次发起。</p>
                     ) : null}
                   </li>
@@ -624,7 +637,7 @@ export function FilesPage() {
           if (!t) return;
           try {
             await purgeFile(wid, t.id);
-            await filesQuery.refetch();
+            await Promise.all([filesQuery.refetch(), storageQuotaQuery.refetch()]);
             setMsg({ tone: "ok", text: `已删除文件「${t.filename}」。` });
           } catch (err) {
             setMsg({ tone: "danger", text: formatApiError(err) });

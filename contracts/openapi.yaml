@@ -70,12 +70,103 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /meta:
+    get:
+      operationId: getPublicMeta
+      tags:
+      - seo
+      summary: 获取公开运行时元数据与站点外观配置
+      security: []
+      x-permission: public
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  region:
+                    type: string
+                  version:
+                    type: string
+                  stage:
+                    type: string
+                  deploy_mode:
+                    type: string
+                  brand_name:
+                    type: string
+                  subtitle:
+                    type: string
+                  theme_default:
+                    type: string
+                    enum:
+                    - system
+                    - light
+                    - dark
+                  allow_user_theme_switch:
+                    type: boolean
+                  auth_stage:
+                    $ref: '#/components/schemas/AuthStageConfig'
+                  site_appearance:
+                    $ref: '#/components/schemas/SiteAppearanceConfig'
+                  allow_registration:
+                    type: boolean
+                  enable_google_onetap:
+                    type: boolean
+                  google_onetap_pages:
+                    type: array
+                    items:
+                      type: string
+                  short_host:
+                    type: string
+                  file_host:
+                    type: string
+                  web_origin:
+                    type: string
+                  app_origin:
+                    type: string
+                  staff_origin:
+                    type: string
+                  service:
+                    type: string
+                additionalProperties: true
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /status:
+    get:
+      operationId: getPublicStatus
+      tags:
+      - seo
+      summary: 获取公开服务健康状态
+      security: []
+      x-permission: public
+      x-phase: V1
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /brand-assets/{slot}:
     get:
       operationId: getPublicBrandAsset
       tags:
       - seo
-      summary: 公开读取品牌资产二进制
+      summary: 公开读取品牌资产二进制或零闪烁引导脚本
       security: []
       x-permission: public
       x-phase: V1
@@ -92,9 +183,10 @@ paths:
           - og_image
           - footer_qr_1
           - footer_qr_2
+          - bootstrap.js
       responses:
         '200':
-          description: 返回对应槽位图片字节
+          description: 返回对应槽位图片字节或 bootstrap.js 引导脚本
         '404':
           description: 该槽位未上传资产
   /auth/captcha/config:
@@ -3789,6 +3881,43 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/jobs/{id}/download:
+    get:
+      operationId: downloadAnalyticsExport
+      tags:
+      - jobs
+      summary: 下载已完成且未过期的统计导出 CSV
+      security:
+      - SessionCookie: []
+      x-permission: admin
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 返回 CSV 文件内容
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /workspaces/{wid}/tags:
     get:
       operationId: tags
@@ -6673,6 +6802,34 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+    post:
+      operationId: staffCreateDomain
+      tags:
+      - staff
+      summary: 超级管理员新增平台共享域名
+      security:
+      - StaffCookie: []
+      x-permission: staff:super_admin
+      x-phase: V1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePlatformDomainInput'
+      responses:
+        '201':
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffRow'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /staff/domains/{id}:
     get:
       operationId: staffReadDomains
@@ -8455,8 +8612,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/SiteAppearanceResponse'
     put:
       operationId: staffUpdateAppearanceSettings
       tags:
@@ -8471,16 +8627,14 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              additionalProperties: true
+              $ref: '#/components/schemas/SiteAppearanceConfig'
       responses:
         '200':
           description: 已保存
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/SiteAppearanceResponse'
   /staff/settings/appearance/reset:
     post:
       operationId: staffResetAppearanceSettings
@@ -8497,8 +8651,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: true
+                $ref: '#/components/schemas/SiteAppearanceResponse'
   /staff/settings/seo/preview:
     get:
       operationId: staffPreviewSEOSettings
@@ -14053,3 +14206,117 @@ components:
       - settings_summary
       - recent_audit
       - recent_tickets
+    AuthStageGuarantee:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          maxLength: 40
+        desc:
+          type: string
+          maxLength: 140
+      required:
+      - title
+      - desc
+    AuthStageConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+          default: true
+        badge:
+          type: string
+          maxLength: 40
+        headline:
+          type: string
+          maxLength: 80
+        description:
+          type: string
+          maxLength: 200
+        preview_host:
+          type: string
+          maxLength: 120
+        preview_path:
+          type: string
+          maxLength: 80
+        guarantees:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/AuthStageGuarantee'
+      required:
+      - enabled
+    SiteAppearanceConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        theme_default:
+          type: string
+          enum:
+          - system
+          - light
+          - dark
+        allow_user_theme_switch:
+          type: boolean
+        auth_stage:
+          $ref: '#/components/schemas/AuthStageConfig'
+      required:
+      - theme_default
+      - allow_user_theme_switch
+    SiteAppearanceResponse:
+      type: object
+      properties:
+        theme_default:
+          type: string
+          enum:
+          - system
+          - light
+          - dark
+        allow_user_theme_switch:
+          type: boolean
+        auth_stage:
+          $ref: '#/components/schemas/AuthStageConfig'
+        version:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+        runtime_meta:
+          type: object
+          additionalProperties: true
+      required:
+      - theme_default
+      - allow_user_theme_switch
+      - auth_stage
+      - version
+    CreatePlatformDomainInput:
+      type: object
+      additionalProperties: false
+      properties:
+        hostname:
+          type: string
+          minLength: 3
+          maxLength: 253
+        purpose:
+          type: string
+          enum:
+          - short
+          - file
+          - bio
+        region:
+          type: string
+          enum:
+          - global
+          - cn
+        state:
+          type: string
+        default_url:
+          type: string
+        not_found_url:
+          type: string
+        reason:
+          type: string
+      required:
+      - hostname

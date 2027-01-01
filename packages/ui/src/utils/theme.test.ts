@@ -6,6 +6,7 @@ const mod = (await import(new URL("./theme.ts", import.meta.url).href)) as typeo
 
 const {
   DEFAULT_SITE_APPEARANCE,
+  applyDocumentTheme,
   deriveSharedCookieDomain,
   isGoogleOneTapPageEnabled,
   isOneTapSuppressed,
@@ -176,10 +177,14 @@ test("Cookie 解析、One Tap 抑制原因与分页面兼容校验", () => {
   assert.equal(parseCookieValue("a=1; lk_theme_pref=dark; b=2", "lk_theme_pref"), "dark");
   assert.equal(parseCookieValue("lk_theme=light", "lk_theme_pref"), null);
 
-  assert.equal(readOneTapSuppressReason("lk_onetap_suppress=dismiss"), "dismiss");
+  assert.equal(readOneTapSuppressReason("lk_onetap_suppress=dismiss"), null);
   assert.equal(readOneTapSuppressReason("lk_onetap_suppress=logout"), "logout");
+  assert.equal(readOneTapSuppressReason("lk_onetap_suppress=handoff"), "handoff");
   assert.equal(readOneTapSuppressReason("lk_onetap_suppress=bad%20value%20with%20pii@a.com"), null);
+  assert.equal(isOneTapSuppressed("lk_onetap_suppress=dismiss"), false);
+  assert.equal(isOneTapSuppressed("lk_onetap_suppress=logout"), true);
   assert.equal(isOneTapSuppressed("lk_onetap_suppress=handoff"), true);
+  assert.equal(readOneTapSuppressReason("lk_onetap_suppress=unknown"), null);
   assert.equal(isOneTapSuppressed("foo=bar"), false);
 
   assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true, google_onetap_pages: ["login"] }, "home"), false);
@@ -193,4 +198,60 @@ test("Cookie 解析、One Tap 抑制原因与分页面兼容校验", () => {
   assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true }, "home"), true);
   assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: true }, "login"), false);
   assert.equal(isGoogleOneTapPageEnabled({ enable_google_onetap: false }, "home"), false);
+});
+
+test("isOneTapSuppressed 清理残留 dismiss Cookie 且 applyDocumentTheme 携带 source", () => {
+  const prevWindow = (globalThis as Record<string, unknown>).window;
+  const prevDocument = (globalThis as Record<string, unknown>).document;
+  const cookiesWritten: string[] = [];
+  const attrs = new Map<string, string>();
+  const events: Array<{ type: string; detail?: unknown }> = [];
+  let cookieJar = "lk_onetap_suppress=dismiss";
+
+  try {
+    (globalThis as Record<string, unknown>).window = {
+      location: { hostname: "www.linketic.com", protocol: "https:" },
+      dispatchEvent(ev: { type: string; detail?: unknown }) {
+        events.push(ev);
+        return true;
+      },
+    };
+    (globalThis as Record<string, unknown>).document = {
+      get cookie() {
+        return cookieJar;
+      },
+      set cookie(val: string) {
+        cookiesWritten.push(val);
+        if (val.includes("Max-Age=0")) {
+          cookieJar = "";
+        }
+      },
+      documentElement: {
+        setAttribute(k: string, v: string) {
+          attrs.set(k, v);
+        },
+        getAttribute(k: string) {
+          return attrs.get(k) ?? null;
+        },
+      },
+    };
+
+    assert.equal(isOneTapSuppressed(), false);
+    assert.ok(cookiesWritten.length > 0, "应主动过期残留 dismiss Cookie");
+    assert.ok(cookiesWritten.some((c) => c.includes("lk_onetap_suppress=") && c.includes("Max-Age=0") && c.includes("; Secure")));
+    assert.ok(cookiesWritten.some((c) => c.includes("Domain=.linketic.com")));
+
+    applyDocumentTheme("dark", true, "system");
+    applyDocumentTheme("light", true, "user");
+    assert.equal(attrs.get("data-theme"), "light");
+    assert.deepEqual(events.map((e) => e.detail), [
+      { theme: "dark", source: "system" },
+      { theme: "light", source: "user" },
+    ]);
+  } finally {
+    if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
+    else (globalThis as Record<string, unknown>).window = prevWindow;
+    if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
+    else (globalThis as Record<string, unknown>).document = prevDocument;
+  }
 });

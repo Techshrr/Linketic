@@ -66,8 +66,9 @@ interface GoogleWindow extends Window {
 }
 
 let gisScriptPromise: Promise<void> | null = null;
-// 单文档仅调用一次 gisId.initialize，防止重复初始化与旧回调串用
+// 单文档仅调用一次 gisId.initialize，同时绑定初始化时的 nonce，防止二次触发沿用旧 nonce 验签失败
 let gisInitializedClientId: string | null = null;
+let gisInitializedNonce: string | null = null;
 let activeCredentialCallback: ((resp: GoogleCredentialResponse) => void) | null = null;
 
 function isGisReady(): boolean {
@@ -473,26 +474,33 @@ export function HomeGoogleOneTap({ appOrigin }: HomeGoogleOneTapProps) {
           })();
         };
 
-        if (gisInitializedClientId !== clientId) {
+        if (gisInitializedClientId === null) {
           gisId.initialize({
             client_id: clientId,
             nonce: nonce || undefined,
             auto_select: false,
-            cancel_on_tap_outside: true,
+            cancel_on_tap_outside: false,
             prompt_parent_id: ONETAP_ANCHOR_ID,
             callback: (resp) => {
               activeCredentialCallback?.(resp);
             },
           });
           gisInitializedClientId = clientId;
+          gisInitializedNonce = nonce;
+        } else if (gisInitializedClientId !== clientId || gisInitializedNonce !== nonce) {
+          // 禁止在 clientId 或 nonce 不匹配时复用旧初始化发起错误验签
+          activeTxRef.current = null;
+          activeCredentialCallback = null;
+          startedRef.current = false;
+          return;
         }
 
         promptedRef.current = true;
         gisId.prompt((notification) => {
           if (cancelled || !mountedRef.current) return;
           if (notification?.isDismissedMoment?.() || notification?.isSkippedMoment?.()) {
+            // 不再因点击空白区/自动跳过/关闭写入跨子域 dismiss 自锁 Cookie
             activeTxRef.current = null;
-            setOneTapSuppressCookie("dismiss");
           }
         });
       } catch {

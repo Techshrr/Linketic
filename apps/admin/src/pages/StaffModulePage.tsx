@@ -476,7 +476,7 @@ export function StaffModulePage({
   const isAuditModule = moduleKind === "audit";
 
   const canWriteAction =
-    isSuperAdmin || !actionRoles || (Boolean(role) && actionRoles.includes(role ?? ""));
+    isSuperAdmin || (Boolean(actionRoles && role) && (actionRoles ?? []).includes(role ?? ""));
 
   const visibleActions = useMemo(
     () =>
@@ -625,8 +625,12 @@ export function StaffModulePage({
           setSelected((prev) => (prev?.id === row.id ? normalized : prev));
           if (normalized.facts?.version) setExpectedVersion(normalized.facts.version);
         })
-        .catch(() => {
-          // 保留列表行脱敏快照，避免网络抖动遮挡已有视图
+        .catch((err) => {
+          // 保留列表行脱敏快照，但显式提醒详情同步失败避免版本号陈旧
+          setFeedback({
+            tone: "warn",
+            text: `详情同步失败，当前展示列表快照（${err instanceof Error ? err.message : "请稍后重试"}）。`,
+          });
         })
         .finally(() => setDetailLoading(false));
     }
@@ -1280,9 +1284,9 @@ export function StaffModulePage({
                         导出任务由系统异步生成并加密存储，后台仅查看进度，不支持手工标记完成或下载导出包。
                       </MetaNote>
                     </div>
-                  ) : visibleActions.length > 0 || extraRefundMode ? (
+                  ) : visibleActions.length > 0 || (extraRefundMode && canWriteAction) ? (
                     <form className="space-y-3" onSubmit={handleSubmit}>
-                      {extraRefundMode ? (
+                      {extraRefundMode && canWriteAction ? (
                         <div className="space-y-2.5">
                           <div className="border-l-2 border-[var(--line-strong)] pl-3 py-0.5 text-xs leading-relaxed text-[var(--muted)]">
                             币种：<strong className="text-[var(--fg)]">{invoiceCurrency}</strong>

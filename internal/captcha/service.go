@@ -521,7 +521,7 @@ func (s *Service) Verify(ctx context.Context, scene string, sub *Submission, rem
 	}
 	st, err := s.LoadSettings(ctx)
 	if err != nil {
-		return fmt.Errorf("读取人机验证配置失败: %w", err)
+		return errors.New("安全校验服务暂时不可用")
 	}
 	if !st.SceneEnabled(scene) {
 		return nil

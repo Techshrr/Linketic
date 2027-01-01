@@ -21,6 +21,9 @@ BACKUP_ROOT="${LINKETIC_BACKUP_ROOT:-/opt/linketic/backups}"
 DB_ENV_FILE="${LINKETIC_ENV_FILE:-/opt/linketic/.env}"
 RUN_STATE_DIR="${LINKETIC_RUN_STATE_DIR:-}"
 BACKUP_COMPLETE=0
+DB_MIGRATED=0
+DB_MAX_APPLIED_SCHEMA=""
+BACKUP_MANIFEST_MODIFIED=0
 SWAPPED=0
 TERMINAL_WRITTEN=0
 TEMP_PGPASS=""
@@ -308,13 +311,6 @@ preflight_verify_package() {
 
   local entries="" tar_tz_err="$WORKDIR/preflight-tz.err" tar_tv_err="$WORKDIR/preflight-tv.err"
   if ! entries="$(tar ${tar_list_opts[@]+"${tar_list_opts[@]}"} -tzf "$pkg" 2>"$tar_tz_err")"; then
-    if [[ "$strict_mode" -eq 1 ]]; then
-      fail_early "preflight" "升级包不是有效的 tar.gz 归档或已损坏: $pkg"
-    fi
-    # 兼容既有缺 pg_dump 沙箱测试（演练 1/6 在无新参数且缺备份工具时报告缺备份工具）
-    if [[ "$PG_CONN_READY" -ne 1 ]] || ! command -v pg_dump >/dev/null 2>&1 || ! command -v pg_restore >/dev/null 2>&1 || ! command -v psql >/dev/null 2>&1; then
-      return 0
-    fi
     fail_early "preflight" "升级包不是有效的 tar.gz 归档或已损坏: $pkg"
   fi
   if grep -qi 'Removing leading' "$tar_tz_err" 2>/dev/null; then
@@ -600,11 +596,75 @@ setup_pg_env() {
   return 0
 }
 
-if [[ -f "$DB_ENV_FILE" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "$DB_ENV_FILE"
-  set +a
+load_env_safe() {
+  local env_file="$1"
+  [[ -f "$env_file" ]] || return 0
+  local raw line key val first_ch last_ch
+  while IFS= read -r raw || [[ -n "$raw" ]]; do
+    line="${raw%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    if [[ "$line" == export[[:space:]]* ]]; then
+      line="${line#export}"
+      line="${line#"${line%%[![:space:]]*}"}"
+    fi
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key%"${key##*[![:space:]]}"}"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    if [[ ${#val} -ge 2 ]]; then
+      first_ch="${val:0:1}"
+      last_ch="${val: -1}"
+      if [[ "$first_ch" == "'" && "$last_ch" == "'" ]]; then
+        val="${val:1:${#val}-2}"
+      elif [[ "$first_ch" == '"' && "$last_ch" == '"' ]]; then
+        val="${val:1:${#val}-2}"
+        val="${val//\\\"/\"}"
+        val="${val//\\\$/\$}"
+        val="${val//\\\`/\`}"
+        val="${val//\\\\/\\}"
+      fi
+    fi
+    export "${key}=${val}"
+  done < "$env_file"
+}
+
+json_escape() {
+  local s="${1:-}"
+  if command -v jq >/dev/null 2>&1; then
+    printf '%s' "$s" | jq -Rsa '.'
+    return 0
+  fi
+  local out='"' i ch ord
+  local len=${#s}
+  local LC_ALL=C
+  for ((i = 0; i < len; i++)); do
+    ch="${s:i:1}"
+    case "$ch" in
+      '"') out+='\"' ;;
+      '\') out+='\\' ;;
+      $'\b') out+='\b' ;;
+      $'\f') out+='\f' ;;
+      $'\n') out+='\n' ;;
+      $'\r') out+='\r' ;;
+      $'\t') out+='\t' ;;
+      *)
+        printf -v ord '%d' "'$ch"
+        if (( ord >= 0 && ord < 32 )); then
+          printf -v ch '\\u%04x' "$ord"
+        fi
+        out+="$ch"
+        ;;
+    esac
+  done
+  out+='"'
+  printf '%s' "$out"
+}
+
+load_env_safe "$DB_ENV_FILE"
+if [[ -z "${POSTGRES_MIGRATE_DSN:-}" && -f "${DB_ENV_FILE}.migrate" && -r "${DB_ENV_FILE}.migrate" ]]; then
+  load_env_safe "${DB_ENV_FILE}.migrate"
 fi
 
 if [[ -z "$RUN_STATE_DIR" && -n "${LINKETIC_RUN_STATE_DIR:-}" ]]; then
@@ -622,14 +682,15 @@ write_state_file() {
   mkdir -p "$RUN_STATE_DIR" 2>/dev/null || return 0
   local safe_reason
   safe_reason="$(redact_sensitive "$reason")"
-  safe_reason="${safe_reason//\\/\\\\}"
-  safe_reason="${safe_reason//\"/\'}"
-  safe_reason="${safe_reason//$'\r'/}"
-  safe_reason="${safe_reason//$'\n'/ }"
+  local state_json step_json reason_json finished_json
+  state_json="$(json_escape "$state")"
+  step_json="$(json_escape "$step")"
+  reason_json="$(json_escape "$safe_reason")"
+  finished_json="$(json_escape "$finished_at")"
   local tmp_file="${RUN_STATE_DIR}/${RUN_ID}.status.tmp.$$"
   local dst_file="${RUN_STATE_DIR}/${RUN_ID}.status"
-  printf '{"state":"%s","step":"%s","reason":"%s","finished_at":"%s","pid":%d}\n' \
-    "$state" "$step" "$safe_reason" "$finished_at" "$$" > "$tmp_file" 2>/dev/null || return 0
+  printf '{"state":%s,"step":%s,"reason":%s,"finished_at":%s,"pid":%d}\n' \
+    "$state_json" "$step_json" "$reason_json" "$finished_json" "$$" > "$tmp_file" 2>/dev/null || return 0
   mv -f "$tmp_file" "$dst_file" 2>/dev/null || rm -f "$tmp_file" 2>/dev/null || true
 }
 
@@ -637,9 +698,13 @@ log_step() {
   local state="$1" step="$2" status="$3" detail="$4" finished="${5:-false}"
   local now; now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   local clean_detail; clean_detail="$(redact_sensitive "$detail")"
-  local safe_detail="${clean_detail//\"/\'}"
-  local safe_sql_detail="${safe_detail//\'/\'\'}"
-  local payload; payload="$(printf '[{"step":"%s","status":"%s","detail":"%s","at":"%s"}]' "$step" "$status" "$safe_detail" "$now")"
+  local safe_sql_detail="${clean_detail//\'/\'\'}"
+  local payload
+  if command -v jq >/dev/null 2>&1; then
+    payload="$(jq -cn --arg step "$step" --arg status "$status" --arg detail "$clean_detail" --arg at "$now" '[{step:$step,status:$status,detail:$detail,at:$at}]')"
+  else
+    payload="[{\"step\":$(json_escape "$step"),\"status\":$(json_escape "$status"),\"detail\":$(json_escape "$clean_detail"),\"at\":$(json_escape "$now")}]"
+  fi
   local payload_sql="${payload//\'/\'\'}"
   if [[ "$PG_CONN_READY" -eq 1 ]] && command -v psql >/dev/null 2>&1; then
     local upd_hit=""
@@ -890,8 +955,24 @@ on_err() {
     if ! restore_backup "$BACKUP_DIR"; then
       exit "$exit_code"
     fi
+  elif [[ "$BACKUP_COMPLETE" -eq 1 && "$DB_MIGRATED" -eq 1 ]]; then
+    local highest_schema="${DB_MAX_APPLIED_SCHEMA:-}"
+    if [[ -z "$highest_schema" && "$PG_CONN_READY" -eq 1 ]] && command -v psql >/dev/null 2>&1; then
+      highest_schema="$(psql -w -v ON_ERROR_STOP=1 -t -A -c "SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied=true;" 2>/dev/null | tr -d '[:space:]' || true)"
+    fi
+    local manifest_note=""
+    if [[ "$BACKUP_MANIFEST_MODIFIED" -eq 1 ]]; then
+      manifest_note="，且 backup-manifest.json 已更新为 manual_db_restore_required"
+    fi
+    local db_warn="告警：数据库已执行增量迁移（DB_MIGRATED=1，最高已应用迁移版本=${highest_schema:+v${highest_schema}}${highest_schema:-unknown}${manifest_note}）且可能处于半升态；线上旧程序与静态站虽未替换，请立即人工核对数据库 Schema 与旧程序兼容性（完整备份保留于 ${BACKUP_DIR}）"
+    echo "$db_warn" >&2
+    log_step "failed" "error" "error" "$db_warn" true
   elif [[ "$BACKUP_COMPLETE" -eq 1 ]]; then
-    log_step "failed" "error" "error" "切换前阶段失败，线上旧程序与静态站保持未改动（完整备份保留于 ${BACKUP_DIR}）" true
+    local manifest_note=""
+    if [[ "$BACKUP_MANIFEST_MODIFIED" -eq 1 ]]; then
+      manifest_note="（注意：backup-manifest.json 已更新为 manual_db_restore_required）"
+    fi
+    log_step "failed" "error" "error" "切换前阶段失败，线上旧程序与静态站保持未改动${manifest_note}（完整备份保留于 ${BACKUP_DIR}）" true
   else
     log_step "failed" "error" "error" "备份未完成，禁止从不完整目录回滚" true
   fi
@@ -985,7 +1066,8 @@ TARGET_VERSION=""
 if [[ -f "$EXTRACT/manifest.json" ]]; then
   TARGET_VERSION="$(grep -oE '"version"[[:space:]]*:[[:space:]]*"[^"]+"' "$EXTRACT/manifest.json" | head -n1 | cut -d'"' -f4 || true)"
   if grep -q '"schema_compatibility"[[:space:]]*:[[:space:]]*"manual_db_restore_required"' "$EXTRACT/manifest.json"; then
-    sed -i 's/"backward_compatible"/"manual_db_restore_required"/' "$BACKUP_DIR/backup-manifest.json" || true
+    sed -i 's/"backward_compatible"/"manual_db_restore_required"/' "$BACKUP_DIR/backup-manifest.json"
+    BACKUP_MANIFEST_MODIFIED=1
   fi
 fi
 
@@ -1001,6 +1083,10 @@ if [[ -d "$EXTRACT/db/postgres" ]]; then
         awk '/-- \+goose Down/{exit} {print}' "$f" | sed '/-- +goose Statement/d; /-- +goose Up/d'
         printf "\nINSERT INTO goose_db_version (version_id, is_applied) VALUES (%s, true);\n" "$ver"
       } | psql -w --single-transaction -v ON_ERROR_STOP=1
+      DB_MIGRATED=1
+      if [[ -z "$DB_MAX_APPLIED_SCHEMA" ]] || (( 10#$ver > 10#$DB_MAX_APPLIED_SCHEMA )); then
+        DB_MAX_APPLIED_SCHEMA="$ver"
+      fi
     fi
   done
 fi

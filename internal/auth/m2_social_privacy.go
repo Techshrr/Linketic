@@ -42,6 +42,11 @@ func safeReturnPath(raw *string) string {
 	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || strings.Contains(p, "\\") {
 		return "/"
 	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f {
+			return "/"
+		}
+	}
 	return p
 }
 
@@ -223,7 +228,7 @@ func (s *Service) HandleGoogleCredential(w http.ResponseWriter, r *http.Request)
 	}
 	ident, err := op.VerifyGoogle(r.Context(), input.Credential, expectedNonce)
 	if err != nil {
-		httpapi.WriteUnauthorized(w, r, err.Error())
+		httpapi.WriteUnauthorized(w, r, "Google 身份验证未通过，请重试。")
 		return
 	}
 	s.completeSocialIdentity(w, r, intent, boundUserID, returnPath, ident)
@@ -274,7 +279,7 @@ func (s *Service) HandleGithubExchange(w http.ResponseWriter, r *http.Request) {
 	}
 	ident, err := op.ExchangeGitHub(r.Context(), input.Code, string(verifierBytes))
 	if err != nil {
-		httpapi.WriteUnauthorized(w, r, err.Error())
+		httpapi.WriteUnauthorized(w, r, "GitHub 授权验证未通过，请重试。")
 		return
 	}
 	s.completeSocialIdentity(w, r, intent, boundUserID, returnPath, ident)
@@ -429,6 +434,9 @@ type FinishSignupInput struct {
 
 // HandleFinishSignup 处理 POST /api/v1/auth/social/finish（确认条款后才建号/空间/欢迎信）。
 func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
+	if !s.checkRateLimit(w, r, "finish_signup_ip", clientIPKey(r), 20, 5*time.Minute) {
+		return
+	}
 	if s.Settings != nil && !s.Settings.IsRegistrationAllowed(r.Context()) {
 		httpapi.WriteForbidden(w, r, "registration_disabled", "暂未开放新用户注册", "管理员当前已暂停公开注册；已有账号仍可继续登录。")
 		return
@@ -446,6 +454,18 @@ func (s *Service) HandleFinishSignup(w http.ResponseWriter, r *http.Request) {
 	privacyID, err2 := uuid.Parse(strings.TrimSpace(input.Legal.PrivacyID))
 	if err1 != nil || err2 != nil {
 		httpapi.WriteBadRequest(w, r, "法律条款版本无效。", nil)
+		return
+	}
+	var legalCount int
+	if err := s.Pool.QueryRow(r.Context(), `
+		SELECT COUNT(*) FROM legal_versions
+		WHERE (id = $1 AND document = 'terms') OR (id = $2 AND document = 'privacy')
+	`, termsID, privacyID).Scan(&legalCount); err != nil {
+		httpapi.WriteInternal(w, r)
+		return
+	}
+	if legalCount != 2 {
+		httpapi.WriteBadRequest(w, r, "法律条款版本无效或已失效，请刷新页面后重试。", map[string]string{"legal": "条款版本无效"})
 		return
 	}
 	browserDigest, ok := s.readPreCookieDigest(r)

@@ -22,7 +22,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths={{DATA_DIR}} {{LOG_DIR}} {{BACKUP_DIR}}
+ReadWritePaths={{DATA_DIR}} {{LOG_DIR}}
 
 StandardOutput=append:{{LOG_DIR}}/core-api.log
 StandardError=append:{{LOG_DIR}}/core-api.err.log

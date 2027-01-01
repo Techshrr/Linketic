@@ -203,7 +203,7 @@ export function ReportsQueuePage() {
                 </thead>
                 <tbody className="divide-y divide-[var(--line)]">
                   {items.map((row) => {
-                    const meta = STATE_META[row.state] ?? { label: row.state, tone: "neutral" as const };
+                    const meta = STATE_META[row.state] ?? { label: "未知状态", tone: "neutral" as const };
                     return (
                       <tr key={row.id} className="adm-row-hover">
                         <td className="max-w-[260px] px-4 py-3">
@@ -310,7 +310,7 @@ export function ReportDetailPage() {
   }
 
   const row = detailQuery.data;
-  const meta = row ? (STATE_META[row.state] ?? { label: row.state, tone: "neutral" as const }) : null;
+  const meta = row ? (STATE_META[row.state] ?? { label: "未知状态", tone: "neutral" as const }) : null;
 
   const handleDecision = async (event: FormEvent) => {
     event.preventDefault();

@@ -125,6 +125,7 @@ function SortableBlockItem({
   index,
   total,
   selected,
+  readOnly,
   onSelect,
   onMove,
   onToggleVisible,
@@ -136,6 +137,7 @@ function SortableBlockItem({
   index: number;
   total: number;
   selected: boolean;
+  readOnly?: boolean;
   onSelect: () => void;
   onMove: (delta: number) => void;
   onToggleVisible: () => void;
@@ -182,10 +184,11 @@ function SortableBlockItem({
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
             type="button"
-            className="cursor-grab rounded px-1.5 py-1 text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)]"
+            disabled={readOnly}
+            className="cursor-grab rounded px-1.5 py-1 text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-35"
             aria-label={`拖动排序 ${title}（支持 Space 和方向键）`}
-            {...attributes}
-            {...listeners}
+            {...(readOnly ? {} : attributes)}
+            {...(readOnly ? {} : listeners)}
           >
             ⋮⋮
           </button>
@@ -207,7 +210,7 @@ function SortableBlockItem({
           <button
             type="button"
             className="inline-flex h-7 w-7 items-center justify-center rounded-md text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
-            disabled={index === 0}
+            disabled={readOnly || index === 0}
             aria-label="上移"
             title="上移"
             onClick={() => onMove(-1)}
@@ -217,7 +220,7 @@ function SortableBlockItem({
           <button
             type="button"
             className="inline-flex h-7 w-7 items-center justify-center rounded-md text-xs text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
-            disabled={index === total - 1}
+            disabled={readOnly || index === total - 1}
             aria-label="下移"
             title="下移"
             onClick={() => onMove(1)}
@@ -226,7 +229,8 @@ function SortableBlockItem({
           </button>
           <button
             type="button"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
+            disabled={readOnly}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
             aria-label={block.visible ? "隐藏" : "显示"}
             title={block.visible ? "隐藏" : "显示"}
             onClick={onToggleVisible}
@@ -239,7 +243,8 @@ function SortableBlockItem({
           </button>
           <button
             type="button"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)]"
+            disabled={readOnly}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--fg)] disabled:opacity-35"
             aria-label="复制组件"
             title="复制组件"
             onClick={onDuplicate}
@@ -248,7 +253,8 @@ function SortableBlockItem({
           </button>
           <button
             type="button"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--tone-red-fg)] hover:bg-[var(--tone-red-bg)]"
+            disabled={readOnly}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[var(--tone-red-fg)] hover:bg-[var(--tone-red-bg)] disabled:opacity-35"
             aria-label="删除组件"
             title="删除组件"
             onClick={onDelete}
@@ -294,6 +300,7 @@ export function BioPage() {
 
   const currentWs = useMemo(() => workspaces.find((w) => w.slug === slug) ?? null, [workspaces, slug]);
   const wid = currentWs?.id;
+  const canWrite = Boolean(currentWs && currentWs.role !== "viewer");
   const basePrefix = buildScopePrefix({ ...scope, workspaceId: wid ?? null });
 
   const [activeBioId, setActiveBioId] = useState<string | null>(null);
@@ -305,6 +312,8 @@ export function BioPage() {
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [doc, setDoc] = useState<BioDoc | null>(null);
+  const [draftLoadError, setDraftLoadError] = useState<string | null>(null);
+  const [draftReloadTick, setDraftReloadTick] = useState(0);
   const [draftVersion, setDraftVersion] = useState<number>(1);
   const [dirty, setDirty] = useState(false);
   const [savingState, setSavingState] = useState<"idle" | "saving" | "saved" | "error" | "conflict">("idle");
@@ -408,6 +417,7 @@ export function BioPage() {
   useEffect(() => {
     if (!user || !wid || !activeBioId) return;
     let cancelled = false;
+    setDraftLoadError(null);
     clearAutosaveTimer();
     void getBioDraft(wid, activeBioId)
       .then((res) => {
@@ -416,6 +426,7 @@ export function BioPage() {
         draftEtagRef.current = res.etag;
         latestDocRef.current = res.data.draft;
         setDoc(res.data.draft);
+        setDraftLoadError(null);
         setDraftVersion(res.data.version);
         setDirty(false);
         setSavingState("saved");
@@ -424,12 +435,16 @@ export function BioPage() {
         setSelectedBlockId(res.data.draft.blocks[0]?.id ?? null);
       })
       .catch((err) => {
-        if (!cancelled) setFeedback({ tone: "danger", text: formatApiError(err) });
+        if (!cancelled) {
+          const msg = formatApiError(err);
+          setDraftLoadError(msg);
+          setFeedback({ tone: "danger", text: msg });
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [user, wid, activeBioId, clearAutosaveTimer]);
+  }, [user, wid, activeBioId, draftReloadTick, clearAutosaveTimer]);
 
   // 未保存离开拦截（beforeunload）与卸载时清理自动保存定时器
   useEffect(() => {
@@ -525,6 +540,7 @@ export function BioPage() {
 
   const commitDoc = useCallback(
     (updater: (prev: BioDoc) => BioDoc) => {
+      if (!canWrite) return;
       setDoc((prev) => {
         if (!prev) return prev;
         const next = updater(prev);
@@ -537,7 +553,7 @@ export function BioPage() {
         return next;
       });
     },
-    [scheduleAutosave],
+    [canWrite, scheduleAutosave],
   );
 
   const sensors = useSensors(
@@ -565,7 +581,6 @@ export function BioPage() {
     );
   }
 
-  const canWrite = currentWs.role !== "viewer";
   const selectedBlock = doc?.blocks.find((b) => b.id === selectedBlockId) ?? null;
   const activeRes = activeResourceQuery.data?.data;
   const activeResMeta = activeRes ? getResourceStatusMeta(activeRes) : null;
@@ -870,7 +885,39 @@ export function BioPage() {
           </div>
         ) : null}
 
-        {bioListQuery.isLoading || (bioItems.length > 0 && !doc) ? (
+        {bioListQuery.isError ? (
+          <div className="py-12">
+            <EmptyState
+              kind="error"
+              title="加载个人主页列表失败"
+              description={formatApiError(bioListQuery.error)}
+              action={
+                <Button variant="secondary" onClick={() => void bioListQuery.refetch()}>
+                  重试
+                </Button>
+              }
+            />
+          </div>
+        ) : draftLoadError && !doc ? (
+          <div className="py-12">
+            <EmptyState
+              kind="error"
+              title="加载主页草稿失败"
+              description={draftLoadError}
+              action={
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setDraftLoadError(null);
+                    setDraftReloadTick((t) => t + 1);
+                  }}
+                >
+                  重试加载
+                </Button>
+              }
+            />
+          </div>
+        ) : bioListQuery.isLoading || (bioItems.length > 0 && !doc) ? (
           <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_380px]" role="status" aria-label="正在加载个人主页工作台">
             <div className="space-y-4"><Skeleton width="38%" height={20} /><Skeleton lines={6} height={28} radius={8} /></div>
             <div className="space-y-3"><Skeleton lines={6} height={24} radius={8} /></div>
@@ -880,7 +927,11 @@ export function BioPage() {
             <EmptyState
               kind="empty"
               title="还没有个人主页"
-              description="点击上方「新建主页」按钮，创建草稿与发布分离的个人主页。"
+              description={
+                canWrite
+                  ? "点击上方「新建主页」按钮，创建草稿与发布分离的个人主页。"
+                  : "当前空间角色为只读，暂无可查看的个人主页；请联系空间所有者或管理员创建。"
+              }
             />
           </div>
         ) : (
@@ -935,6 +986,7 @@ export function BioPage() {
                       {(props) => (
                         <TextInput
                           {...props}
+                          disabled={!canWrite}
                           value={doc.profile.display_name}
                           onChange={(e) =>
                             commitDoc((prev) => ({
@@ -950,6 +1002,7 @@ export function BioPage() {
                       {(props) => (
                         <Select
                           {...props}
+                          disabled={!canWrite}
                           value={doc.theme.preset_id}
                           onChange={(e) => {
                             const val = e.target.value as BioDoc["theme"]["preset_id"];
@@ -974,6 +1027,7 @@ export function BioPage() {
                     {(props) => (
                       <TextArea
                         {...props}
+                        disabled={!canWrite}
                         rows={2}
                         value={doc.profile.bio_text ?? ""}
                         onChange={(e) =>
@@ -994,6 +1048,7 @@ export function BioPage() {
                       {(props) => (
                         <Select
                           {...props}
+                          disabled={!canWrite}
                           value={doc.theme.layout}
                           onChange={(e) =>
                             commitDoc((prev) => ({
@@ -1014,7 +1069,8 @@ export function BioPage() {
                           <input
                             {...props}
                             type="color"
-                            className="h-5 w-5 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+                            disabled={!canWrite}
+                            className="h-5 w-5 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0 disabled:cursor-not-allowed disabled:opacity-50"
                             value={doc.theme.brand_color ?? "#1649c6"}
                             onChange={(e) =>
                               commitDoc((prev) => ({
@@ -1034,7 +1090,8 @@ export function BioPage() {
                   <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--fg)]">
                     <input
                       type="checkbox"
-                      className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+                      disabled={!canWrite}
+                      className="mt-0.5 h-4 w-4 accent-[var(--brand)] disabled:cursor-not-allowed disabled:opacity-50"
                       checked={Boolean(doc.theme.hide_platform_branding)}
                       onChange={(e) =>
                         commitDoc((prev) => ({
@@ -1093,6 +1150,7 @@ export function BioPage() {
                                 index={idx}
                                 total={doc.blocks.length}
                                 selected={isSelected}
+                                readOnly={!canWrite}
                                 onSelect={() =>
                                   setSelectedBlockId((curr) => (curr === b.id ? null : b.id))
                                 }
@@ -1132,7 +1190,7 @@ export function BioPage() {
                                 }
                                 editorContent={
                                   isSelected && selectedBlock ? (
-                                    <div className="space-y-3">
+                                    <fieldset disabled={!canWrite} className="m-0 min-w-0 space-y-3 border-0 p-0">
                                       <h3 className="text-xs font-semibold text-[var(--muted)]">
                                         编辑：{BLOCK_TYPE_LABEL[selectedBlock.type]}
                                       </h3>
@@ -1470,7 +1528,7 @@ export function BioPage() {
                                           </Field>
                                         </div>
                                       ) : null}
-                                    </div>
+                                    </fieldset>
                                   ) : null
                                 }
                               />

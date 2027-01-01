@@ -177,7 +177,14 @@ export function syncBootstrapBrandMeta(
 ): void {
   if (typeof window === "undefined") return;
   const normalized = normalizeMeta(meta);
-  const serialized: BrandMeta = {
+  const win = window as BrandBootstrapWindow & { __LINKETIC_BRAND__?: Record<string, unknown> };
+  const prev =
+    win.__LINKETIC_BRAND__ && typeof win.__LINKETIC_BRAND__ === "object"
+      ? (win.__LINKETIC_BRAND__ as Record<string, unknown>)
+      : {};
+  // 保留同一引导对象上的非品牌字段（如 site_appearance）
+  const serialized: Record<string, unknown> = {
+    ...prev,
     brand_name: normalized.brand_name ?? DEFAULT_BRAND_NAME,
     brand_assets: {
       logo_light_url: normalized.brand_assets?.logo_light_url ?? "",
@@ -188,7 +195,7 @@ export function syncBootstrapBrandMeta(
       footer_qr_2_url: normalized.brand_assets?.footer_qr_2_url ?? "",
     },
   };
-  (window as BrandBootstrapWindow).__LINKETIC_BRAND__ = serialized;
+  win.__LINKETIC_BRAND__ = serialized;
   try {
     window.localStorage.setItem(BRAND_META_STORAGE_KEY, JSON.stringify(serialized));
   } catch {

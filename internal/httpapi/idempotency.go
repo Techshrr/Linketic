@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -100,9 +99,9 @@ func DefaultIdempotencyPrincipal(r *http.Request) string {
 			return "pre:" + crypto.SHA256Hex([]byte(name + ":" + strings.TrimSpace(c.Value)))[:32]
 		}
 	}
-	host := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && h != "" {
-		host = h
+	host := ClientIP(r)
+	if host == "" {
+		host = r.RemoteAddr
 	}
 	return "anon:" + crypto.SHA256Hex([]byte(host + "\x00" + r.UserAgent()))[:32]
 }

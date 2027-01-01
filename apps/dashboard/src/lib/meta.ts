@@ -4,6 +4,21 @@ import { getRuntimeConfig } from "./runtimeConfig";
 /**
  * 控制台公共元信息（GET /api/v1/meta，不含任何敏感凭证）与统一简体中文格式化工具。
  */
+export interface AuthStageGuaranteeConfig {
+  title: string;
+  desc: string;
+}
+
+export interface AuthStageConfig {
+  enabled: boolean;
+  badge: string;
+  headline: string;
+  description: string;
+  preview_host: string;
+  preview_path: string;
+  guarantees: AuthStageGuaranteeConfig[];
+}
+
 export interface PublicMeta {
   service?: string;
   region?: string;
@@ -30,6 +45,7 @@ export interface PublicMeta {
     theme_default: "system" | "light" | "dark";
     allow_user_theme_switch: boolean;
   };
+  auth_stage?: Partial<AuthStageConfig>;
   edge_origin?: string;
   web_origin?: string;
   app_origin?: string;
@@ -239,16 +255,32 @@ export function formatAppealStateZh(
     case "":
       return { label: "待复审", tone: "warn" };
     case "needs_info":
+    case "request_info":
       return { label: "待补材料", tone: "warn" };
     case "approved":
     case "restored":
+    case "overturned":
       return { label: "已通过", tone: "ok" };
     case "rejected":
     case "dismissed":
+    case "upheld":
       return { label: "已驳回", tone: "danger" };
     case "closed":
       return { label: "已结案", tone: "neutral" };
     default:
-      return { label: state ?? "待复审", tone: "brand" };
+      return { label: "未知状态", tone: "neutral" };
   }
+}
+
+export function isAppealResolvedState(state: string | null | undefined): boolean {
+  const norm = (state ?? "").trim().toLowerCase();
+  return (
+    norm === "upheld" ||
+    norm === "overturned" ||
+    norm === "closed" ||
+    norm === "rejected" ||
+    norm === "approved" ||
+    norm === "restored" ||
+    norm === "dismissed"
+  );
 }

@@ -434,7 +434,7 @@ func (s *Service) HandleSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	var input StatsQuery
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
-		httpapi.WriteBadRequest(w, r, "统计查询参数无效："+err.Error(), nil)
+		httpapi.WriteBadRequest(w, r, "统计查询参数无效，请核对字段名称与类型。", nil)
 		return
 	}
 	fromT, toT, interval, resID, domID, includeBots, err := s.parseAndValidateQuery(input, daysLimit)
@@ -448,7 +448,7 @@ func (s *Service) HandleSummary(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// AT-050：分析库不可用时返回清晰中文 503 analytics_delayed，绝不崩溃
 		httpx.WriteProblem(w, r, http.StatusServiceUnavailable, "analytics_delayed",
-			"统计数据暂不可用", "分析服务暂时延迟或不可达（temporarily_unavailable），不影响正常短链访问，请稍后重试。", nil)
+			"统计数据暂不可用", "分析服务暂时延迟或不可达，不影响正常短链访问，请稍后重试。", nil)
 		return
 	}
 	buckets = applyGeoPrivacyThreshold(input.GroupBy, buckets)
@@ -486,7 +486,7 @@ func (s *Service) HandleExport(w http.ResponseWriter, r *http.Request) {
 	}
 	var input StatsQuery
 	if err := jsonx.DecodeStrict(r.Body, &input); err != nil {
-		httpapi.WriteBadRequest(w, r, "导出参数无效："+err.Error(), nil)
+		httpapi.WriteBadRequest(w, r, "导出参数无效，请核对字段名称与类型。", nil)
 		return
 	}
 	fromT, toT, interval, resID, domID, includeBots, err := s.parseAndValidateQuery(input, daysLimit)

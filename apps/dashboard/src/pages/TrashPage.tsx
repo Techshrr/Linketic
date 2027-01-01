@@ -87,7 +87,16 @@ export function TrashPage() {
 
         {trashQuery.isError ? (
           <div className="py-8">
-            <EmptyState kind="error" title="加载回收站失败" description={formatApiError(trashQuery.error)} />
+            <EmptyState
+              kind="error"
+              title="加载回收站失败"
+              description={formatApiError(trashQuery.error)}
+              action={
+                <Button variant="secondary" onClick={() => void trashQuery.refetch()}>
+                  重试
+                </Button>
+              }
+            />
           </div>
         ) : trashQuery.isLoading ? (
           <div className="py-2">

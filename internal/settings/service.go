@@ -562,19 +562,51 @@ func (s *Service) SaveGeneral(ctx context.Context, v GeneralValue, googleSecret,
 		curSec.GitHubClientSecret = strings.TrimSpace(*githubSecret)
 	}
 	v.BrandName = nonEmpty(strings.TrimSpace(v.BrandName), "Linketic")
-	v.Subtitle = strings.TrimSpace(v.Subtitle)
-	v.ICPNumber = strings.TrimSpace(v.ICPNumber)
-	v.PublicSecurityBeian = strings.TrimSpace(v.PublicSecurityBeian)
+	subtitle, err := validateCleanText("站点副标题", v.Subtitle, 200, false)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	v.Subtitle = subtitle
+	icpNumber, err := validateCleanText("ICP 备案号", v.ICPNumber, 120, false)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	v.ICPNumber = icpNumber
+	publicSecBeian, err := validateCleanText("公安备案号", v.PublicSecurityBeian, 120, false)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	v.PublicSecurityBeian = publicSecBeian
 	telecomLicense, err := validateCleanText("增值电信业务经营许可证号", v.TelecomLicense, 120, false)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
 	v.TelecomLicense = telecomLicense
-	v.SupportEmail = strings.TrimSpace(v.SupportEmail)
-	v.AbuseEmail = strings.TrimSpace(v.AbuseEmail)
-	v.AnnouncementText = strings.TrimSpace(v.AnnouncementText)
-	v.AnnouncementURL = strings.TrimSpace(v.AnnouncementURL)
-	v.MaintenanceMessage = strings.TrimSpace(v.MaintenanceMessage)
+	supportEmail, err := validateCleanText("客服支持邮箱", v.SupportEmail, 160, false)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	v.SupportEmail = supportEmail
+	abuseEmail, err := validateCleanText("滥用举报邮箱", v.AbuseEmail, 160, false)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	v.AbuseEmail = abuseEmail
+	announcementText, err := validateCleanText("全站公告文案", v.AnnouncementText, 240, false)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	v.AnnouncementText = announcementText
+	announcementURL, err := validateSafeSiteURL("全站公告链接", v.AnnouncementURL, false)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	v.AnnouncementURL = announcementURL
+	maintenanceMessage, err := validateCleanText("维护模式提示文案", v.MaintenanceMessage, 500, false)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	v.MaintenanceMessage = maintenanceMessage
 	v.GoogleClientID = strings.TrimSpace(v.GoogleClientID)
 	v.GitHubClientID = strings.TrimSpace(v.GitHubClientID)
 	v.GitHubRedirectURL = strings.TrimSpace(v.GitHubRedirectURL)
@@ -636,9 +668,11 @@ func (s *Service) RuntimeMeta(ctx context.Context) map[string]any {
 		"footer_config":           chrome.Footer,
 		"theme_default":           ap.ThemeDefault,
 		"allow_user_theme_switch": ap.AllowUserThemeSwitch,
+		"auth_stage":              ap.AuthStage,
 		"site_appearance": map[string]any{
 			"theme_default":           ap.ThemeDefault,
 			"allow_user_theme_switch": ap.AllowUserThemeSwitch,
+			"auth_stage":              ap.AuthStage,
 		},
 		"announcement_enabled":    g.AnnouncementEnabled,
 		"announcement_text":       g.AnnouncementText,

@@ -38,6 +38,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/meta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取公开运行时元数据与站点外观配置 */
+        get: operations["getPublicMeta"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 获取公开服务健康状态 */
+        get: operations["getPublicStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/brand-assets/{slot}": {
         parameters: {
             query?: never;
@@ -45,7 +79,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 公开读取品牌资产二进制 */
+        /** 公开读取品牌资产二进制或零闪烁引导脚本 */
         get: operations["getPublicBrandAsset"];
         put?: never;
         post?: never;
@@ -1302,6 +1336,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{wid}/jobs/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 下载已完成且未过期的统计导出 CSV */
+        get: operations["downloadAnalyticsExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/{wid}/tags": {
         parameters: {
             query?: never;
@@ -2174,7 +2225,8 @@ export interface paths {
         /** 后台列表 domains */
         get: operations["staffListDomains"];
         put?: never;
-        post?: never;
+        /** 超级管理员新增平台共享域名 */
+        post: operations["staffCreateDomain"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5008,6 +5060,49 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        AuthStageGuarantee: {
+            title: string;
+            desc: string;
+        };
+        AuthStageConfig: {
+            /** @default true */
+            enabled: boolean;
+            badge?: string;
+            headline?: string;
+            description?: string;
+            preview_host?: string;
+            preview_path?: string;
+            guarantees?: components["schemas"]["AuthStageGuarantee"][];
+        };
+        SiteAppearanceConfig: {
+            /** @enum {string} */
+            theme_default: "system" | "light" | "dark";
+            allow_user_theme_switch: boolean;
+            auth_stage?: components["schemas"]["AuthStageConfig"];
+        };
+        SiteAppearanceResponse: {
+            /** @enum {string} */
+            theme_default: "system" | "light" | "dark";
+            allow_user_theme_switch: boolean;
+            auth_stage: components["schemas"]["AuthStageConfig"];
+            version: number;
+            /** Format: date-time */
+            updated_at?: string;
+            runtime_meta?: {
+                [key: string]: unknown;
+            };
+        };
+        CreatePlatformDomainInput: {
+            hostname: string;
+            /** @enum {string} */
+            purpose?: "short" | "file" | "bio";
+            /** @enum {string} */
+            region?: "global" | "cn";
+            state?: string;
+            default_url?: string;
+            not_found_url?: string;
+            reason?: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -5085,18 +5180,101 @@ export interface operations {
             };
         };
     };
+    getPublicMeta: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        region?: string;
+                        version?: string;
+                        stage?: string;
+                        deploy_mode?: string;
+                        brand_name?: string;
+                        subtitle?: string;
+                        /** @enum {string} */
+                        theme_default?: "system" | "light" | "dark";
+                        allow_user_theme_switch?: boolean;
+                        auth_stage?: components["schemas"]["AuthStageConfig"];
+                        site_appearance?: components["schemas"]["SiteAppearanceConfig"];
+                        allow_registration?: boolean;
+                        enable_google_onetap?: boolean;
+                        google_onetap_pages?: string[];
+                        short_host?: string;
+                        file_host?: string;
+                        web_origin?: string;
+                        app_origin?: string;
+                        staff_origin?: string;
+                        service?: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPublicStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getPublicBrandAsset: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                slot: "logo_light" | "logo_dark" | "favicon" | "og_image" | "footer_qr_1" | "footer_qr_2";
+                slot: "logo_light" | "logo_dark" | "favicon" | "og_image" | "footer_qr_1" | "footer_qr_2" | "bootstrap.js";
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description 返回对应槽位图片字节 */
+            /** @description 返回对应槽位图片字节或 bootstrap.js 引导脚本 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -8091,6 +8269,38 @@ export interface operations {
             };
         };
     };
+    downloadAnalyticsExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 返回 CSV 文件内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     tags: {
         parameters: {
             query?: {
@@ -10315,6 +10525,39 @@ export interface operations {
             };
         };
     };
+    staffCreateDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePlatformDomainInput"];
+            };
+        };
+        responses: {
+            /** @description 已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffRow"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     staffReadDomains: {
         parameters: {
             query?: never;
@@ -11966,9 +12209,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SiteAppearanceResponse"];
                 };
             };
         };
@@ -11982,9 +12223,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    [key: string]: unknown;
-                };
+                "application/json": components["schemas"]["SiteAppearanceConfig"];
             };
         };
         responses: {
@@ -11994,9 +12233,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SiteAppearanceResponse"];
                 };
             };
         };
@@ -12016,9 +12253,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SiteAppearanceResponse"];
                 };
             };
         };

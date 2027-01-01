@@ -3,6 +3,7 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -349,6 +350,9 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 		svc = "core-api-customer"
 	}
 
+	if strings.TrimSpace(deps.Config.TrustedProxyCIDRs) != "" {
+		SetTrustedProxyCIDRs(deps.Config.TrustedProxyCIDRs)
+	}
 	r.Use(RequestID)
 	r.Use(SecurityHeaders)
 	r.Use(Recoverer(deps.Logger))
@@ -667,6 +671,9 @@ func NewStaffRouter(deps RouterDeps) http.Handler {
 		svc = "core-api-staff"
 	}
 
+	if strings.TrimSpace(deps.Config.TrustedProxyCIDRs) != "" {
+		SetTrustedProxyCIDRs(deps.Config.TrustedProxyCIDRs)
+	}
 	r.Use(RequestID)
 	r.Use(SecurityHeaders)
 	r.Use(Recoverer(deps.Logger))

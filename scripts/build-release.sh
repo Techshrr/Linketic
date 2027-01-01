@@ -157,21 +157,38 @@ if [[ "$INCLUDE_STATIC" -eq 1 ]]; then
   FRONTEND_VER="$VERSION"
 fi
 
-cat > "$STAGE/manifest.json" <<EOF
-{
-  "version": "${VERSION}",
-  "stage": "V${VERSION}",
-  "frontend_version": "${FRONTEND_VER}",
-  "channel": "${CHANNEL}",
-  "target_schema_version": ${MAX_SCHEMA},
-  "schema_compatibility": "${SCHEMA_COMPAT}",
-  "components": [${COMPONENTS}],
-  "changelog_md": "${CHANGELOG}",
-  "released_at": "${BUILD_TIME}",
-  "commit": "${COMMIT}",
-  "arch": "linux/amd64"
-}
-EOF
+MANIFEST_VERSION="$VERSION" \
+MANIFEST_FRONTEND_VER="$FRONTEND_VER" \
+MANIFEST_CHANNEL="$CHANNEL" \
+MANIFEST_MAX_SCHEMA="$MAX_SCHEMA" \
+MANIFEST_SCHEMA_COMPAT="$SCHEMA_COMPAT" \
+MANIFEST_COMPONENTS="[${COMPONENTS}]" \
+MANIFEST_CHANGELOG="$CHANGELOG" \
+MANIFEST_BUILD_TIME="$BUILD_TIME" \
+MANIFEST_COMMIT="$COMMIT" \
+node -e '
+  const manifest = {
+    version: process.env.MANIFEST_VERSION,
+    stage: "V" + process.env.MANIFEST_VERSION,
+    frontend_version: process.env.MANIFEST_FRONTEND_VER,
+    channel: process.env.MANIFEST_CHANNEL,
+    target_schema_version: Number(process.env.MANIFEST_MAX_SCHEMA),
+    schema_compatibility: process.env.MANIFEST_SCHEMA_COMPAT,
+    components: JSON.parse(process.env.MANIFEST_COMPONENTS),
+    changelog_md: process.env.MANIFEST_CHANGELOG,
+    released_at: process.env.MANIFEST_BUILD_TIME,
+    commit: process.env.MANIFEST_COMMIT,
+    arch: "linux/amd64",
+  };
+  process.stdout.write(JSON.stringify(manifest, null, 2) + "\n");
+' > "$STAGE/manifest.json"
+
+if [[ "$INCLUDE_STATIC" -eq 1 && "$(uname -s)" == "Linux" ]]; then
+  HOST_ARCH="$(uname -m)"
+  if [[ "$HOST_ARCH" == "x86_64" || "$HOST_ARCH" == "amd64" ]]; then
+    "$STAGE/bin/linketic-cli" release-gate --root "$STAGE" --mode installable
+  fi
+fi
 
 ARCHIVE="$OUT_DIR/linketic-v${VERSION}-linux-amd64.tar.gz"
 tar -czf "$ARCHIVE" -C "$STAGE" .

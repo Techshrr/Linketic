@@ -143,7 +143,7 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
     <style is:inline id="lk-auth-noflash">html[data-auth-hint="1"] .site-header-auth[data-auth-resolved="false"]>a{display:none!important}html[data-auth-hint="1"] .site-header-auth[data-auth-resolved="false"]::after{content:"";display:inline-block;width:168px;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--surface-subtle);flex-shrink:0}</style>
     <style is:inline id="lk-brand-noflash">html[data-has-brand-logo="1"] .lk-brand-fallback,html[data-has-brand-logo="1"] [data-footer-brand-fallback],html[data-has-brand-logo="1"] .site-header-brand .lk-brand-glyph,html[data-has-brand-logo="1"] .site-header-brand .lk-brand-wordmark{display:none!important}html[data-has-brand-logo="1"] .site-header-brand:not(:has(img.lk-brand-logo-img)){min-width:96px;min-height:24px;background-image:var(--lk-boot-logo-url);background-repeat:no-repeat;background-position:left center;background-size:contain}</style>
     <script is:inline src="/brand-assets/bootstrap.js"></script>
-    <script is:inline>(function(){try{if(/(?:^|;\s*)lk_logged_in=1(?:;|$)/.test(document.cookie||""))document.documentElement.setAttribute("data-auth-hint","1")}catch(e){}try{var normPref=function(v){return v==="light"||v==="dark"||v==="system"?v:"system"};var normMode=function(v){return v==="light"||v==="dark"?v:null};var readCookie=function(name){var re=new RegExp("(?:^|;\\s*)"+name+"=(light|dark)(?:;|$)");var m=(document.cookie||"").match(re);return m?m[1]:null};var readLS=function(key){try{return window.localStorage.getItem(key)}catch(e){return null}};var rawPolicy=null;var brand=window.__LINKETIC_BRAND__;if(brand&&typeof brand==="object"&&brand.site_appearance&&typeof brand.site_appearance==="object"){rawPolicy=brand.site_appearance}else{var cachedP=readLS("lk_site_appearance");if(cachedP){try{var parsedP=JSON.parse(cachedP);if(parsedP&&typeof parsedP==="object")rawPolicy=parsedP}catch(e1){}}}var themeDefault=rawPolicy?normPref(rawPolicy.theme_default):"system";var allowSwitch=rawPolicy&&typeof rawPolicy.allow_user_theme_switch==="boolean"?rawPolicy.allow_user_theme_switch:true;var prefersDark=Boolean(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var sysTheme=prefersDark?"dark":"light";var theme=null;if(!allowSwitch){theme=themeDefault==="system"?sysTheme:themeDefault}else{theme=readCookie("lk_theme_pref")||normMode(readLS("linketic-theme-pref"))||readCookie("lk_theme")||normMode(readLS("linketic-theme"))||(themeDefault==="light"||themeDefault==="dark"?themeDefault:sysTheme)}document.documentElement.setAttribute("data-theme",theme);var metaLight=document.querySelector('meta[name="theme-color"]');if(metaLight&&!metaLight.getAttribute("media"))metaLight.setAttribute("content",theme==="dark"?"#09090b":"#fafafa")}catch(e){document.documentElement.setAttribute("data-theme","light")}})()</script>
+    <script is:inline>(function(){try{if(/(?:^|;\s*)lk_logged_in=1(?:;|$)/.test(document.cookie||""))document.documentElement.setAttribute("data-auth-hint","1")}catch(e){}try{var normPref=function(v){return v==="light"||v==="dark"||v==="system"?v:"system"};var normMode=function(v){return v==="light"||v==="dark"?v:null};var readCookie=function(name){var re=new RegExp("(?:^|;\\s*)"+name+"=(light|dark)(?:;|$)");var m=(document.cookie||"").match(re);return m?m[1]:null};var readLS=function(key){try{return window.localStorage.getItem(key)}catch(e){return null}};var rawPolicy=null;var brand=window.__LINKETIC_BRAND__;if(brand&&typeof brand==="object"&&brand.site_appearance&&typeof brand.site_appearance==="object"){rawPolicy=brand.site_appearance}else{var cachedP=readLS("lk_site_appearance");if(cachedP){try{var parsedP=JSON.parse(cachedP);if(parsedP&&typeof parsedP==="object")rawPolicy=parsedP}catch(e1){}}}var themeDefault=rawPolicy?normPref(rawPolicy.theme_default):"system";var allowSwitch=rawPolicy&&typeof rawPolicy.allow_user_theme_switch==="boolean"?rawPolicy.allow_user_theme_switch:true;var prefersDark=Boolean(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var sysTheme=prefersDark?"dark":"light";var theme=null;if(!allowSwitch){theme=themeDefault==="system"?sysTheme:themeDefault}else{theme=readCookie("lk_theme_pref")||normMode(readLS("linketic-theme-pref"))||readCookie("lk_theme")||normMode(readLS("linketic-theme"))||(themeDefault==="light"||themeDefault==="dark"?themeDefault:sysTheme)}document.documentElement.setAttribute("data-theme",theme);var color=theme==="dark"?"#09090b":"#fafafa";var metas=document.querySelectorAll('meta[name="theme-color"]');if(metas.length>0){metas[0].removeAttribute("media");metas[0].setAttribute("content",color);for(var mi=1;mi<metas.length;mi++){metas[mi].remove()}}}catch(e){document.documentElement.setAttribute("data-theme","light")}})()</script>
     <script is:inline>(function(){try{var clean=function(v){if(typeof v!=="string")return"";var s=v.trim();if(!s)return"";if(s.charAt(0)==="/"&&s.charAt(1)!=="/")return s;if(/^https?:\/\//i.test(s))return s;return""};var meta=window.__LINKETIC_BRAND__;if(!meta||typeof meta!=="object"){try{var cached=localStorage.getItem("lk_brand_meta");if(cached){var parsed=JSON.parse(cached);if(parsed&&typeof parsed==="object"){meta=parsed;window.__LINKETIC_BRAND__=parsed}}}catch(e1){}}else{try{localStorage.setItem("lk_brand_meta",JSON.stringify(meta))}catch(e2){}}var ba=meta&&meta.brand_assets&&typeof meta.brand_assets==="object"?meta.brand_assets:meta&&typeof meta==="object"?meta:null;if(!ba)return;var theme=document.documentElement.getAttribute("data-theme")==="dark"?"dark":"light";var lightUrl=clean(ba.logo_light_url);var darkUrl=clean(ba.logo_dark_url);var activeLogoUrl=theme==="dark"?darkUrl||lightUrl:lightUrl;var faviconUrl=clean(ba.favicon_url);var brandName=(meta&&typeof meta.brand_name==="string"&&meta.brand_name.trim())||"Linketic";window.__LK_BRAND_BOOT__={name:brandName,activeLogoUrl:activeLogoUrl,lightUrl:lightUrl,darkUrl:darkUrl};if(activeLogoUrl){document.documentElement.setAttribute("data-has-brand-logo","1");var safeCssUrl=activeLogoUrl.replace(/\\/g,"\\\\").replace(/"/g,'\\"');document.documentElement.style.setProperty("--lk-boot-logo-url",'url("'+safeCssUrl+'")')}if(faviconUrl){var iconEl=document.head.querySelector('link[rel="icon"]');if(iconEl){iconEl.setAttribute("href",faviconUrl);iconEl.removeAttribute("type")}}}catch(e){}})()</script>
   </head>
   <body class={heroOverDark ? "has-hero-stage lk-noise-overlay" : "lk-noise-overlay"}>
@@ -274,14 +274,38 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         return null;
       }
 
+      function syncThemeColorMeta(): void {
+        const theme =
+          document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+        const color = theme === "dark" ? "#09090b" : "#fafafa";
+        const metas = document.head.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+        if (metas.length === 0) {
+          const meta = document.createElement("meta");
+          meta.setAttribute("name", "theme-color");
+          meta.setAttribute("content", color);
+          document.head.appendChild(meta);
+          return;
+        }
+        metas[0].removeAttribute("media");
+        metas[0].setAttribute("content", color);
+        for (let i = 1; i < metas.length; i += 1) {
+          metas[i].remove();
+        }
+      }
+
       function syncAppearanceFromMeta(meta: PublicMetaConfig): void {
         const policy = extractSiteAppearance(meta);
         if (!policy) return;
         writeCachedSiteAppearancePolicy(policy);
         const resolved = readResolvedThemeState("site", policy);
         if (document.documentElement.getAttribute("data-theme") !== resolved.effectiveTheme) {
-          applyDocumentTheme(resolved.effectiveTheme, true);
+          const themeSource =
+            resolved.source === "policy_locked" || resolved.source === "policy_default"
+              ? "policy"
+              : "system";
+          applyDocumentTheme(resolved.effectiveTheme, true, themeSource);
         }
+        syncThemeColorMeta();
       }
 
       if (document.readyState === "loading") {
@@ -672,13 +696,17 @@ function serializeJsonLd(data: Array<Record<string, unknown>>): string {
         applyFooterQrCodes();
       }
 
-      const themeObserver = new MutationObserver(() => applyFooterBrand());
+      const themeObserver = new MutationObserver(() => {
+        applyFooterBrand();
+        syncThemeColorMeta();
+      });
       themeObserver.observe(document.documentElement, {
         attributes: true,
         attributeFilter: ["data-theme"],
       });
       window.addEventListener("lk-theme-change", () => {
         applyFooterBrand();
+        syncThemeColorMeta();
       });
 
       function normalizeSeoPath(p: string): string {
