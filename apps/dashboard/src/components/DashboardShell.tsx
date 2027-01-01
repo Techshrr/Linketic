@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
@@ -85,10 +85,33 @@ export function SiteStatusBanners({ meta }: { meta?: PublicMeta | null }) {
 
   const showMaintenance = Boolean(meta?.maintenance_mode);
   const showAnnouncement = Boolean(meta?.announcement_enabled && announcementText && !dismissed);
+  const bannerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const root = document.documentElement;
+    const el = bannerRef.current;
+    if ((!showMaintenance && !showAnnouncement) || !el) {
+      root.style.setProperty("--site-banner-height", "0px");
+      return;
+    }
+    const syncHeight = () => {
+      const h = Math.max(0, Math.round(el.getBoundingClientRect().height));
+      root.style.setProperty("--site-banner-height", `${h}px`);
+    };
+    syncHeight();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncHeight) : null;
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      root.style.setProperty("--site-banner-height", "0px");
+    };
+  }, [showMaintenance, showAnnouncement, announcementText, maintenanceMessage]);
+
   if (!showMaintenance && !showAnnouncement) return null;
 
   return (
-    <div className="dash-status-banners flex flex-col">
+    <div ref={bannerRef} className="dash-status-banners flex flex-col">
       {showMaintenance ? (
         <AnnouncementBanner
           variant="maintenance"

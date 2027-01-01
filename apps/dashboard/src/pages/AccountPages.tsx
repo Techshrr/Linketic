@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   Alert,
@@ -12,6 +12,7 @@ import {
   ListSkeleton,
   PasswordInput,
   PasswordStrengthMeter,
+  QrCodeSvg,
   Select,
   SplitSectionSkeleton,
   StatusBadge,
@@ -50,7 +51,13 @@ import {
 import { useAuth } from "../lib/auth";
 import { loadGoogleGisScript } from "../lib/googleGis";
 import { formatDateTime } from "../lib/resourceStatus";
-import { formatAuthMethodZh, formatDecimalBytes, formatJobStateZh, isLocalHostname } from "../lib/meta";
+import {
+  formatAuthMethodZh,
+  formatDecimalBytes,
+  formatJobStateZh,
+  isLocalHostname,
+  isValidEmail,
+} from "../lib/meta";
 
 /** 将原始 User-Agent 解析为可读的「浏览器 · 操作系统」名称 */
 function formatUserAgentLabel(raw: string | undefined): string {
@@ -243,10 +250,9 @@ export function ProfilePage() {
 }
 
 export function SecurityPage() {
-  const { user, meta, refreshAuth, logout } = useAuth();
+  const { user, meta, refreshAuth, clearLocalSession } = useAuth();
   const minPwLen = Math.max(8, Math.min(32, meta?.min_password_length ?? 8));
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
 
   const [notice, setNotice] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
   const [stepUpOpen, setStepUpOpen] = useState(false);
@@ -257,6 +263,8 @@ export function SecurityPage() {
   const [pwError, setPwError] = useState<string | null>(null);
   const [mfaStart, setMfaStart] = useState<MfaStartData | null>(null);
   const [mfaCode, setMfaCode] = useState("");
+  const [mfaConfirming, setMfaConfirming] = useState(false);
+  const [disableMfaOpen, setDisableMfaOpen] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [googleLinkTx, setGoogleLinkTx] = useState<{ transaction: string; nonce: string } | null>(null);
@@ -639,45 +647,70 @@ export function SecurityPage() {
                     <Button
                       variant="danger-ghost"
                       size="sm"
-                      onClick={() =>
-                        void runWithStepUp(async () => {
-                          await disableMfa();
-                          await refreshAuth();
-                          setNotice({ tone: "ok", text: "两步验证已关闭。" });
-                        })
-                      }
+                      onClick={() => setDisableMfaOpen(true)}
                     >
                       关闭两步验证
                     </Button>
                   </div>
                 ) : mfaStart ? (
-                  <div className="space-y-3">
-                    <CopyField
-                      label="TOTP 绑定 URI（复制到验证器应用）"
-                      value={mfaStart.setup_uri}
-                      copyLabel="复制 URI"
-                    />
+                  <div className="space-y-4">
+                    <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+                      <div className="shrink-0 rounded-[10px] border border-[var(--line)] bg-white p-2.5">
+                        <QrCodeSvg
+                          value={mfaStart.setup_uri}
+                          size={168}
+                          ariaLabel="两步验证 TOTP 绑定二维码"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <p className="text-xs leading-relaxed text-[var(--muted)]">
+                          使用 Google Authenticator、1Password 或其他 TOTP 验证器扫描左侧二维码，或手动复制下方绑定 URI。
+                        </p>
+                        <CopyField
+                          label="TOTP 绑定 URI（手动输入）"
+                          value={mfaStart.setup_uri}
+                          copyLabel="复制 URI"
+                        />
+                      </div>
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       <div className="min-w-[180px] flex-1">
                         <TextInput
                           aria-label="6 位动态口令"
+                          inputMode="numeric"
+                          maxLength={6}
+                          className="lk-mono tracking-[0.2em]"
                           placeholder="输入验证器生成的 6 位数字"
                           value={mfaCode}
-                          onChange={(e) => setMfaCode(e.target.value)}
+                          onChange={(e) => setMfaCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
                         />
                       </div>
                       <Button
                         variant="primary"
-                        onClick={() =>
+                        pending={mfaConfirming}
+                        loadingLabel="开通中…"
+                        disabled={mfaConfirming}
+                        onClick={() => {
+                          const cleaned = mfaCode.trim();
+                          if (!/^\d{6}$/.test(cleaned)) {
+                            setNotice({ tone: "warn", text: "请输入验证器应用显示的 6 位数字动态口令。" });
+                            return;
+                          }
+                          if (mfaConfirming) return;
                           void runWithStepUp(async () => {
-                            const codes = await confirmMfaEnrollment(mfaStart.enrollment, mfaCode.trim());
-                            setRecoveryCodes(codes);
-                            setMfaStart(null);
-                            setMfaCode("");
-                            await refreshAuth();
-                            setNotice({ tone: "ok", text: "两步验证已开启，请保存恢复码。" });
-                          })
-                        }
+                            setMfaConfirming(true);
+                            try {
+                              const codes = await confirmMfaEnrollment(mfaStart.enrollment, cleaned);
+                              setRecoveryCodes(codes);
+                              setMfaStart(null);
+                              setMfaCode("");
+                              await refreshAuth();
+                              setNotice({ tone: "ok", text: "两步验证已开启，请保存恢复码。" });
+                            } finally {
+                              setMfaConfirming(false);
+                            }
+                          });
+                        }}
                       >
                         确认开通
                       </Button>
@@ -789,13 +822,22 @@ export function SecurityPage() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={() =>
+                    onClick={() => {
+                      const trimmedEmail = newEmail.trim();
+                      if (!trimmedEmail) {
+                        setNotice({ tone: "warn", text: "请先输入新的电子邮箱地址。" });
+                        return;
+                      }
+                      if (!isValidEmail(trimmedEmail)) {
+                        setNotice({ tone: "warn", text: "请输入有效的电子邮箱格式，例如 new@example.com。" });
+                        return;
+                      }
                       void runWithStepUp(async () => {
-                        await changeEmail(newEmail.trim());
+                        await changeEmail(trimmedEmail);
                         setNewEmail("");
                         setNotice({ tone: "ok", text: "验证邮件已发送至新邮箱。" });
-                      })
-                    }
+                      });
+                    }}
                   >
                     发起换绑验证
                   </Button>
@@ -1031,6 +1073,24 @@ export function SecurityPage() {
         />
 
         <ConfirmDialog
+          open={disableMfaOpen}
+          onOpenChange={setDisableMfaOpen}
+          title="确认关闭两步验证（TOTP）？"
+          description="关闭后登录及敏感操作将不再要求输入动态口令，账号安全强度会下降。"
+          tone="danger"
+          reversible={true}
+          confirmLabel="确认关闭"
+          onConfirm={async () => {
+            setDisableMfaOpen(false);
+            await runWithStepUp(async () => {
+              await disableMfa();
+              await refreshAuth();
+              setNotice({ tone: "ok", text: "两步验证已关闭。" });
+            });
+          }}
+        />
+
+        <ConfirmDialog
           open={logoutAllOpen}
           onOpenChange={setLogoutAllOpen}
           title="确认退出所有设备？"
@@ -1039,10 +1099,11 @@ export function SecurityPage() {
           confirmLabel="确认全部退出"
           onConfirm={async () => {
             setLogoutAllOpen(false);
-            await logoutAllDevices();
-            await logout();
-            queryClient.clear();
-            await navigate({ to: "/login" });
+            await runWithStepUp(async () => {
+              await logoutAllDevices();
+              clearLocalSession();
+              await navigate({ to: "/login", replace: true });
+            });
           }}
         />
       </DashboardShell>
@@ -1203,7 +1264,8 @@ function getPrivacyExportStateMeta(state: PrivacyExportItem["state"]): {
 }
 
 export function PrivacyPage() {
-  const { user } = useAuth();
+  const { user, clearLocalSession } = useAuth();
+  const navigate = useNavigate();
   const [notice, setNotice] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
@@ -1520,8 +1582,13 @@ export function PrivacyPage() {
           onConfirm={async () => {
             setCloseOpen(false);
             await runWithStepUp(async () => {
-              const job = await requestPrivacyAction("close", "用户申请注销个人账号");
-              setLastJobId(job.id);
+              const res = await requestPrivacyAction("close", "用户申请注销个人账号");
+              setLastJobId(res.id);
+              if (res.session_revoked !== false) {
+                clearLocalSession();
+                await navigate({ to: "/login", replace: true });
+                return;
+              }
               setNotice({ tone: "warn", text: "已提交注销申请，冷静期内重新登录可撤销。" });
             });
           }}

@@ -20,9 +20,13 @@ import { StepUpDialog } from "../components/StepUpDialog";
 import { ApiError, formatApiError } from "../lib/api";
 import {
   issueApiKey,
+  issueHook,
   listApiKeys,
+  listHooks,
   revokeApiKey,
+  revokeHook,
   type ApiKeyItem,
+  type HookItem,
 } from "../lib/apiM6";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
@@ -42,8 +46,26 @@ const SCOPE_NAME_MAP: Record<string, string> = Object.fromEntries(
   SCOPE_OPTIONS.map((opt) => [opt.key, opt.name]),
 );
 
+const WEBHOOK_EVENT_OPTIONS = [
+  { key: "resource.created", name: "资源创建", desc: "新建短链、文件、文本或个人主页时触发" },
+  { key: "resource.updated", name: "资源更新", desc: "修改目标网址、访问策略或发布新版本时触发" },
+  { key: "resource.deleted", name: "资源删除", desc: "资源移入回收站或清理时触发" },
+  { key: "domain.verified", name: "域名验证通过", desc: "自定义域名 DNS 所有权校验通过时触发" },
+  { key: "domain.active", name: "域名生效", desc: "自定义域名证书签发完成并启用分发时触发" },
+  { key: "file.scanned", name: "文件扫描通过", desc: "上传文件安全扫描洁净可分享时触发" },
+  { key: "file.rejected", name: "文件扫描拦截", desc: "上传文件命中安全策略被拒绝时触发" },
+];
+
+const WEBHOOK_EVENT_NAME_MAP: Record<string, string> = Object.fromEntries(
+  WEBHOOK_EVENT_OPTIONS.map((opt) => [opt.key, opt.name]),
+);
+
 function formatScopeName(key: string): string {
   return SCOPE_NAME_MAP[key] ?? key;
+}
+
+function formatWebhookEventName(key: string): string {
+  return WEBHOOK_EVENT_NAME_MAP[key] ?? key;
 }
 
 export function DevelopersPage() {
@@ -60,6 +82,11 @@ export function DevelopersPage() {
   const [submitting, setSubmitting] = useState(false);
   const [issuedSecret, setIssuedSecret] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyItem | null>(null);
+  const [hookUrl, setHookUrl] = useState("");
+  const [hookEvents, setHookEvents] = useState<string[]>(["resource.created"]);
+  const [hookSubmitting, setHookSubmitting] = useState(false);
+  const [issuedHookSecret, setIssuedHookSecret] = useState<string | null>(null);
+  const [revokeHookTarget, setRevokeHookTarget] = useState<HookItem | null>(null);
   const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
@@ -68,11 +95,33 @@ export function DevelopersPage() {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
 
+  // 切空间立即清空明文密钥、待撤目标与核验状态，杜绝跨空间泄漏
+  useEffect(() => {
+    setLabel("");
+    setSelectedScopes(["resources.read"]);
+    setTtlDays("90");
+    setIssuedSecret(null);
+    setRevokeTarget(null);
+    setHookUrl("");
+    setHookEvents(["resource.created"]);
+    setIssuedHookSecret(null);
+    setRevokeHookTarget(null);
+    setStepUpOpen(false);
+    setPendingAction(null);
+    setMsg(null);
+  }, [wid, setMsg]);
+
   const isOwner = currentWs?.role === "owner";
 
   const keysQuery = useQuery({
     queryKey: [...basePrefix, "api-keys"],
     queryFn: ({ signal }) => listApiKeys(wid as string, signal),
+    enabled: Boolean(user && wid && isOwner),
+  });
+
+  const hooksQuery = useQuery({
+    queryKey: [...basePrefix, "hooks"],
+    queryFn: ({ signal }) => listHooks(wid as string, { limit: 50 }, signal),
     enabled: Boolean(user && wid && isOwner),
   });
 
@@ -115,6 +164,51 @@ export function DevelopersPage() {
     );
   };
 
+  const toggleHookEvent = (key: string) => {
+    setHookEvents((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+    );
+  };
+
+  const handleIssueHook = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedUrl = hookUrl.trim();
+    if (!/^https:\/\/[^\s]+$/i.test(trimmedUrl)) {
+      setMsg({ tone: "warn", text: "出站回调地址必须是有效的 HTTPS URL（以 https:// 开头）。" });
+      return;
+    }
+    try {
+      const parsed = new URL(trimmedUrl);
+      if (parsed.protocol !== "https:" || !parsed.hostname) {
+        setMsg({ tone: "warn", text: "请输入合法的 HTTPS 回调地址。" });
+        return;
+      }
+    } catch {
+      setMsg({ tone: "warn", text: "请输入合法的 HTTPS 回调地址。" });
+      return;
+    }
+    if (hookEvents.length === 0) {
+      setMsg({ tone: "warn", text: "请至少选择一个订阅事件。" });
+      return;
+    }
+    await runWithStepUp(async () => {
+      setHookSubmitting(true);
+      try {
+        const issued = await issueHook(wid, {
+          url: trimmedUrl,
+          events: hookEvents,
+        });
+        setIssuedHookSecret(issued.secret);
+        setHookUrl("");
+        setHookEvents(["resource.created"]);
+        await hooksQuery.refetch();
+        setMsg({ tone: "ok", text: "出站通知回调已创建，请立即复制签名密钥。" });
+      } finally {
+        setHookSubmitting(false);
+      }
+    });
+  };
+
   const handleIssue = async (e: FormEvent) => {
     e.preventDefault();
     if (!label.trim()) {
@@ -146,6 +240,7 @@ export function DevelopersPage() {
   };
 
   const keys = keysQuery.data ?? [];
+  const hooks = hooksQuery.data?.items ?? [];
   const sampleCurl = `curl -sS "https://<您的服务域名>/api/v1/workspaces/${wid}/resources?limit=20" \\\n  -H "Authorization: Bearer <您的 API 密钥>" \\\n  -H "Accept: application/json"`;
   const sampleResponseJson = JSON.stringify(
     {
@@ -194,6 +289,28 @@ export function DevelopersPage() {
                 variant="secondary"
                 size="sm"
                 onClick={() => setIssuedSecret(null)}
+              >
+                我已安全保存，清除明文显示
+              </Button>
+            </div>
+          </Alert>
+        ) : null}
+
+        {issuedHookSecret ? (
+          <Alert tone="warn" title="请立即复制您的 Webhook 签名密钥（仅本次显示）">
+            <div className="mt-2 space-y-3">
+              <CopyField
+                label="出站回调 HMAC 签名密钥"
+                value={issuedHookSecret}
+                copyLabel="复制签名密钥"
+              />
+              <p className="text-xs">
+                服务端仅加密保存该签名密钥，关闭此提醒后无法再次查看明文；如遗失请停用并重新配置回调。
+              </p>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setIssuedHookSecret(null)}
               >
                 我已安全保存，清除明文显示
               </Button>
@@ -370,6 +487,133 @@ export function DevelopersPage() {
                   )}
                 </div>
               </section>
+              <section className="dash-split-section">
+                <div className="dash-split-aside">
+                  <h2 className="dash-split-title">出站通知回调（Webhook）</h2>
+                  <p className="dash-split-desc">
+                    仅支持公网 HTTPS 地址（禁止私网、回环与元数据地址）；投递请求附带签名密钥生成的校验头，停用后立即停止发送。
+                  </p>
+                  <p className="lk-tabular text-xs text-[var(--muted)]">已启用：{hooks.length} 个</p>
+                </div>
+                <div className="dash-split-body space-y-6">
+                  <form className="space-y-4" onSubmit={handleIssueHook} noValidate>
+                    <Field label="HTTPS 回调地址" required help="例如：https://hooks.example.com/linketic">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          type="url"
+                          placeholder="https://hooks.example.com/linketic"
+                          value={hookUrl}
+                          onChange={(e) => setHookUrl(e.target.value)}
+                        />
+                      )}
+                    </Field>
+
+                    <fieldset className="m-0 space-y-2 border-0 p-0">
+                      <legend className="mb-1 block text-xs font-medium text-[var(--fg)]">
+                        订阅事件（已选 {hookEvents.length} 项）
+                      </legend>
+                      <div className="dash-ledger divide-y divide-[var(--line)]">
+                        {WEBHOOK_EVENT_OPTIONS.map((opt) => {
+                          const checked = hookEvents.includes(opt.key);
+                          return (
+                            <label
+                              key={opt.key}
+                              className={`dash-list-row flex cursor-pointer items-start gap-3 px-2 py-2.5 transition-[background-color] duration-150 ${
+                                checked ? "bg-[color-mix(in_srgb,var(--brand)_6%,transparent)]" : ""
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--brand)]"
+                                checked={checked}
+                                onChange={() => toggleHookEvent(opt.key)}
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex flex-wrap items-center gap-2">
+                                  <span className="text-sm font-medium text-[var(--fg)]">{opt.name}</span>
+                                  <code className="lk-mono text-[11px] text-[var(--muted)]">{opt.key}</code>
+                                </span>
+                                <span className="mt-0.5 block text-xs leading-relaxed text-[var(--muted)]">
+                                  {opt.desc}
+                                </span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </fieldset>
+
+                    <div>
+                      <Button type="submit" variant="primary" pending={hookSubmitting} loadingLabel="创建中…">
+                        添加出站回调
+                      </Button>
+                    </div>
+                  </form>
+
+                  <div className="space-y-3 border-t border-[var(--line)] pt-5">
+                    <h3 className="text-sm font-semibold text-[var(--fg)]">已启用的回调端点</h3>
+                    {hooksQuery.isError ? (
+                      <div className="py-4">
+                        <EmptyState
+                          kind="error"
+                          title="加载回调列表失败"
+                          description={formatApiError(hooksQuery.error)}
+                          action={
+                            <Button variant="secondary" size="sm" onClick={() => void hooksQuery.refetch()}>
+                              重试
+                            </Button>
+                          }
+                        />
+                      </div>
+                    ) : hooksQuery.isLoading ? (
+                      <ListSkeleton rows={2} showAvatar={false} />
+                    ) : hooks.length === 0 ? (
+                      <div className="dash-ledger py-6 text-sm text-[var(--muted)]">
+                        暂未配置出站通知回调端点。
+                      </div>
+                    ) : (
+                      <ul className="dash-ledger divide-y divide-[var(--line)]">
+                        {hooks.map((h) => (
+                          <li
+                            key={h.id}
+                            className="dash-list-row flex flex-wrap items-start justify-between gap-4 px-1 py-4"
+                          >
+                            <div className="min-w-0 flex-1 space-y-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <code className="lk-mono break-all text-sm font-medium text-[var(--fg)]">
+                                  {h.url}
+                                </code>
+                                <StatusBadge
+                                  tone={h.active ? "ok" : "neutral"}
+                                  icon={h.active ? "ok" : "paused"}
+                                  label={h.active ? "已启用" : "已停用"}
+                                />
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {h.events.map((ev) => (
+                                  <span key={ev} title={ev}>
+                                    <StatusBadge tone="neutral" dot={false} label={formatWebhookEventName(ev)} />
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="shrink-0">
+                              <Button
+                                variant="danger-ghost"
+                                size="sm"
+                                onClick={() => setRevokeHookTarget(h)}
+                              >
+                                停用
+                              </Button>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              </section>
             </>
           )}
 
@@ -424,9 +668,32 @@ export function DevelopersPage() {
         }}
       />
 
+      <ConfirmDialog
+        open={revokeHookTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRevokeHookTarget(null);
+        }}
+        title="确认停用出站通知回调？"
+        targetName={revokeHookTarget?.url}
+        description="停用后平台将立即停止向该地址推送事件通知。"
+        tone="danger"
+        reversible={false}
+        confirmLabel="确认停用"
+        onConfirm={async () => {
+          const target = revokeHookTarget;
+          setRevokeHookTarget(null);
+          if (!target) return;
+          await runWithStepUp(async () => {
+            await revokeHook(wid, target.id);
+            await hooksQuery.refetch();
+            setMsg({ tone: "ok", text: "已停用该出站通知回调。" });
+          });
+        }}
+      />
+
       <StepUpDialog
         open={stepUpOpen}
-        reason="签发或撤销 API 密钥属于高敏感操作，请先确认本人身份。"
+        reason="签发/撤销 API 密钥或管理出站通知回调属于高敏感操作，请先确认本人身份。"
         onClose={() => {
           setStepUpOpen(false);
           setPendingAction(null);

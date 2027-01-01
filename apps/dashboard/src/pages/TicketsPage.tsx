@@ -110,6 +110,8 @@ export function TicketsPage() {
   const [statusFilter, setStatusFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [keyword, setKeyword] = useState("");
+  const [cursor, setCursor] = useState<string | undefined>(undefined);
+  const [cursorStack, setCursorStack] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -125,7 +127,14 @@ export function TicketsPage() {
   const [replying, setReplying] = useState(false);
   const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger" | "info"; text: string }>();
 
-  const listKey = ["account", user?.id ?? "anon", "tickets", statusFilter, categoryFilter] as const;
+  const listKey = [
+    "account",
+    user?.id ?? "anon",
+    "tickets",
+    statusFilter,
+    categoryFilter,
+    cursor ?? "",
+  ] as const;
 
   const ticketsQuery = useQuery({
     queryKey: listKey,
@@ -134,7 +143,8 @@ export function TicketsPage() {
         {
           status: statusFilter || undefined,
           category: categoryFilter || undefined,
-          limit: 50,
+          cursor,
+          limit: 20,
         },
         signal,
       ),
@@ -148,6 +158,7 @@ export function TicketsPage() {
   });
 
   const allItems = ticketsQuery.data?.items ?? [];
+  const nextCursor = ticketsQuery.data?.next_cursor ?? null;
   const clientIp = ticketsQuery.data?.client_ip?.trim() ?? "";
 
   const filteredItems = useMemo(() => {
@@ -162,11 +173,12 @@ export function TicketsPage() {
   }, [allItems, keyword]);
 
   useEffect(() => {
-    const first = filteredItems[0];
-    if (!selectedId && first) {
-      setSelectedId(first.id);
+    if (ticketsQuery.isLoading) return;
+    const stillVisible = selectedId ? filteredItems.some((item) => item.id === selectedId) : false;
+    if (!stillVisible) {
+      setSelectedId(filteredItems[0]?.id ?? null);
     }
-  }, [filteredItems, selectedId]);
+  }, [filteredItems, selectedId, ticketsQuery.isLoading]);
 
   if (!user) {
     return (
@@ -444,7 +456,11 @@ export function TicketsPage() {
                 compact
                 aria-label="按状态筛选"
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value);
+                  setCursor(undefined);
+                  setCursorStack([]);
+                }}
               >
                 {STATUS_FILTER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -458,7 +474,11 @@ export function TicketsPage() {
                 compact
                 aria-label="按分类筛选"
                 value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value);
+                  setCursor(undefined);
+                  setCursorStack([]);
+                }}
               >
                 <option value="">全部分类</option>
                 {CATEGORY_OPTIONS.map((opt) => (
@@ -481,6 +501,8 @@ export function TicketsPage() {
                   setStatusFilter("");
                   setCategoryFilter("");
                   setKeyword("");
+                  setCursor(undefined);
+                  setCursorStack([]);
                 }}
               >
                 清空筛选
@@ -533,53 +555,86 @@ export function TicketsPage() {
                 />
               </div>
             ) : (
-              <ul className="dash-ledger divide-y divide-[var(--line)]">
-                {filteredItems.map((item) => {
-                  const st = STATUS_META[item.status] ?? {
-                    label: item.status,
-                    tone: "neutral" as const,
-                    icon: "info" as const,
-                  };
-                  const pr = PRIORITY_META[item.priority] ?? { label: item.priority, tone: "neutral" as const };
-                  const isActive = selectedId === item.id;
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedId(item.id)}
-                        className={`dash-list-row relative w-full space-y-1.5 py-3.5 pl-3 pr-2 text-left ${
-                          isActive
-                            ? "bg-[color-mix(in_srgb,var(--brand)_6%,transparent)]"
-                            : ""
-                        }`}
+              <div className="space-y-3">
+                <ul className="dash-ledger divide-y divide-[var(--line)]">
+                  {filteredItems.map((item) => {
+                    const st = STATUS_META[item.status] ?? {
+                      label: item.status,
+                      tone: "neutral" as const,
+                      icon: "info" as const,
+                    };
+                    const pr = PRIORITY_META[item.priority] ?? { label: item.priority, tone: "neutral" as const };
+                    const isActive = selectedId === item.id;
+                    return (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(item.id)}
+                          className={`dash-list-row relative w-full space-y-1.5 py-3.5 pl-3 pr-2 text-left ${
+                            isActive
+                              ? "bg-[color-mix(in_srgb,var(--brand)_6%,transparent)]"
+                              : ""
+                          }`}
+                        >
+                          {isActive ? (
+                            <span
+                              className="absolute bottom-2 left-0 top-2 w-[2px] rounded-full bg-[var(--brand)]"
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="lk-mono text-xs text-[var(--muted)]">{item.ticket_no}</span>
+                            <StatusBadge tone={st.tone} icon={st.icon} label={st.label} />
+                          </div>
+                          <div className="line-clamp-2 text-sm font-medium text-[var(--fg)]">
+                            {item.title}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                            <span>{CATEGORY_ZH[item.category] ?? item.category}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className={pr.tone === "danger" ? "font-medium text-[var(--danger)]" : ""}>
+                              {pr.label}优先级
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="lk-tabular">{formatDateTime(item.updated_at)}</span>
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {cursorStack.length > 0 || nextCursor ? (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="lk-tabular text-xs text-[var(--muted)]">第 {cursorStack.length + 1} 页</span>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={cursorStack.length === 0}
+                        onClick={() => {
+                          const prev = cursorStack[cursorStack.length - 1];
+                          setCursorStack((s) => s.slice(0, -1));
+                          setCursor(prev || undefined);
+                        }}
                       >
-                        {isActive ? (
-                          <span
-                            className="absolute bottom-2 left-0 top-2 w-[2px] rounded-full bg-[var(--brand)]"
-                            aria-hidden="true"
-                          />
-                        ) : null}
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="lk-mono text-xs text-[var(--muted)]">{item.ticket_no}</span>
-                          <StatusBadge tone={st.tone} icon={st.icon} label={st.label} />
-                        </div>
-                        <div className="line-clamp-2 text-sm font-medium text-[var(--fg)]">
-                          {item.title}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                          <span>{CATEGORY_ZH[item.category] ?? item.category}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className={pr.tone === "danger" ? "font-medium text-[var(--danger)]" : ""}>
-                            {pr.label}优先级
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="lk-tabular">{formatDateTime(item.updated_at)}</span>
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+                        上一页
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={!nextCursor}
+                        onClick={() => {
+                          if (!nextCursor) return;
+                          setCursorStack((s) => [...s, cursor ?? ""]);
+                          setCursor(nextCursor);
+                        }}
+                      >
+                        下一页
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
             )}
           </div>
 

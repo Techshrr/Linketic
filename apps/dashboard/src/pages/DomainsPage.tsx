@@ -117,6 +117,8 @@ export function DomainsPage() {
 
   const pollTimerRef = useRef<number | null>(null);
   const unmountedRef = useRef(false);
+  const widRef = useRef<string | undefined>(wid);
+  widRef.current = wid;
 
   const clearPollTimer = () => {
     if (pollTimerRef.current !== null) {
@@ -136,6 +138,21 @@ export function DomainsPage() {
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
+
+  // 切空间时清理轮询定时器与全部瞬态编辑/弹窗状态
+  useEffect(() => {
+    clearPollTimer();
+    setCheckingId(null);
+    setEditingDomainId(null);
+    setEditingDefaultUrl("");
+    setEditingNotFoundUrl("");
+    setExpandedMap({});
+    setDetachTarget(null);
+    setHostname("");
+    setStepUpOpen(false);
+    setPendingAction(null);
+    setMsg(null);
+  }, [wid, setMsg]);
 
   const domainsQuery = useQuery({
     queryKey: [...buildScopePrefix({ ...scope, workspaceId: wid ?? null }), "domains"],
@@ -175,10 +192,11 @@ export function DomainsPage() {
     let attempts = 0;
 
     const tick = async () => {
-      if (unmountedRef.current || !wid) return;
+      if (unmountedRef.current || !wid || widRef.current !== wid) return;
       attempts += 1;
       try {
         const refreshed = await domainsQuery.refetch();
+        if (unmountedRef.current || widRef.current !== wid) return;
         const latest = (refreshed.data ?? []).find((item) => item.id === targetId);
         if (latest && (latest.version !== initialVersion || latest.state !== initialState)) {
           clearPollTimer();

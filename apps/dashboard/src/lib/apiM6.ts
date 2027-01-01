@@ -322,3 +322,55 @@ export async function revokeApiKey(wid: string, id: string): Promise<void> {
   });
   if (error) throw toApiErr(response, error);
 }
+
+// -------- 出站通知回调（Webhook，仅 Owner + Step-Up） --------
+export type HookItem = components["schemas"]["Hook"];
+export type HookPage = components["schemas"]["HookPage"];
+export type IssuedHookData = components["schemas"]["Issued"];
+
+export async function listHooks(
+  wid: string,
+  params?: { cursor?: string; limit?: number },
+  signal?: AbortSignal,
+): Promise<HookPage> {
+  const { data, error, response } = await apiClient.GET("/workspaces/{wid}/hooks", {
+    params: {
+      path: { wid },
+      query: {
+        ...(params?.cursor ? { cursor: params.cursor } : {}),
+        limit: params?.limit ?? 50,
+      },
+    },
+    signal,
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
+}
+
+export async function issueHook(
+  wid: string,
+  input: { url: string; events: string[] },
+): Promise<IssuedHookData> {
+  const csrf = await ensureCsrf();
+  const { data, error, response } = await apiClient.POST("/workspaces/{wid}/hooks", {
+    params: {
+      path: { wid },
+      header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf },
+    },
+    body: input,
+  });
+  if (error || !data) throw toApiErr(response, error);
+  return data;
+}
+
+export async function revokeHook(wid: string, id: string): Promise<{ ok: true }> {
+  const csrf = await ensureCsrf();
+  const { error, response } = await apiClient.DELETE("/workspaces/{wid}/hooks/{id}", {
+    params: {
+      path: { wid, id },
+      header: { "Idempotency-Key": createIdempotencyKey(), "X-CSRF-Token": csrf },
+    },
+  });
+  if (error) throw toApiErr(response, error);
+  return { ok: true };
+}

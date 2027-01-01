@@ -87,6 +87,7 @@ export function FilesPage() {
   const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [selectedDomainId, setSelectedDomainId] = useState("");
   const [sharedResource, setSharedResource] = useState<ResourceDetail | null>(null);
+  const [sharedIsImage, setSharedIsImage] = useState(false);
   const [qrTarget, setQrTarget] = useState<ResourceDetail | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<FileItem | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -95,6 +96,19 @@ export function FilesPage() {
   useEffect(() => {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
+
+  // 切空间时彻底重置域名、分享输出、上传队列与删除弹窗
+  useEffect(() => {
+    cancelMapRef.current.clear();
+    setSelectedDomainId("");
+    setSharedResource(null);
+    setSharedIsImage(false);
+    setQrTarget(null);
+    setPurgeTarget(null);
+    setQueue([]);
+    setDragging(false);
+    setMsg(null);
+  }, [wid, setMsg]);
 
   const filesQuery = useQuery({
     queryKey: [...basePrefix, "files"],
@@ -306,6 +320,7 @@ export function FilesPage() {
         title: file.filename,
       });
       setSharedResource(created.data);
+      setSharedIsImage(file.media_type.startsWith("image/"));
       setMsg({
         tone: created.data.review === "approved" ? "ok" : "warn",
         text:
@@ -431,7 +446,14 @@ export function FilesPage() {
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <CopyField label="直链地址" value={sharedResource.short_url} />
-              <CopyField label="Markdown" value={`![${sharedResource.title}](${sharedResource.short_url})`} />
+              <CopyField
+                label="Markdown"
+                value={
+                  sharedIsImage
+                    ? `![${sharedResource.title}](${sharedResource.short_url})`
+                    : `[${sharedResource.title}](${sharedResource.short_url})`
+                }
+              />
               <CopyField label="HTML" value={`<a href="${sharedResource.short_url}">${sharedResource.title}</a>`} />
               <CopyField label="BBCode" value={`[url=${sharedResource.short_url}]${sharedResource.title}[/url]`} />
             </div>

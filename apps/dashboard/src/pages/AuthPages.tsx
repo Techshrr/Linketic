@@ -8,6 +8,7 @@ import {
   Field,
   PasswordInput,
   PasswordStrengthMeter,
+  Skeleton,
   TextInput,
   evaluatePasswordStrength,
   type CaptchaProviderType,
@@ -38,8 +39,17 @@ const VALID_CAPTCHA_PROVIDERS = new Set<CaptchaProviderType>([
   "geetest",
 ]);
 
+const CAPTCHA_CONFIG_CACHE_TTL_MS = 30_000;
 const captchaConfigInflight = new Map<string, Promise<PrefetchedCaptchaConfig | undefined>>();
-const captchaConfigCache = new Map<string, PrefetchedCaptchaConfig>();
+const captchaConfigCache = new Map<string, { value: PrefetchedCaptchaConfig; expiresAt: number }>();
+
+export function clearAuthCaptchaConfigCache(scene?: "login" | "register" | "forgot_password"): void {
+  if (scene) {
+    captchaConfigCache.delete(scene);
+    return;
+  }
+  captchaConfigCache.clear();
+}
 
 function parseCaptchaConfigPayload(raw: unknown, scene: string): PrefetchedCaptchaConfig {
   const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -88,7 +98,12 @@ export function prefetchAuthCaptchaConfig(
   scene: "login" | "register" | "forgot_password",
 ): Promise<PrefetchedCaptchaConfig | undefined> {
   const cached = captchaConfigCache.get(scene);
-  if (cached) return Promise.resolve(cached);
+  if (cached && cached.expiresAt > Date.now()) {
+    return Promise.resolve(cached.value);
+  }
+  if (cached) {
+    captchaConfigCache.delete(scene);
+  }
   const inflight = captchaConfigInflight.get(scene);
   if (inflight) return inflight;
   const url = `/api/v1/auth/captcha/config?scene=${encodeURIComponent(scene)}`;
@@ -101,7 +116,10 @@ export function prefetchAuthCaptchaConfig(
       if (!res.ok) return undefined;
       const raw = (await res.json()) as unknown;
       const parsed = parseCaptchaConfigPayload(raw, scene);
-      captchaConfigCache.set(scene, parsed);
+      captchaConfigCache.set(scene, {
+        value: parsed,
+        expiresAt: Date.now() + CAPTCHA_CONFIG_CACHE_TTL_MS,
+      });
       return parsed;
     })
     .catch(() => undefined)
@@ -117,19 +135,16 @@ export function AuthCaptchaWidget(props: CaptchaWidgetCompatProps) {
   return <CaptchaWidgetCompat {...props} />;
 }
 
-/** 认证页 1:1 表单骨架屏，匹配对应表单字段数与高度，消除冷启动闪跳 */
+/** 认证页 1:1 表单骨架屏（复用共享 <Skeleton> 流光原语，控件高度对齐 44px），消除冷启动闪跳 */
 export function AuthFormSkeleton({
   variant,
 }: {
-  variant: "login" | "register" | "recovery" | "verify";
+  variant: "login" | "register" | "recovery" | "reset" | "verify";
 }) {
-  const bar = (className: string) => (
-    <div className={`animate-pulse rounded bg-[var(--surface-subtle)] ${className}`} />
-  );
-  const field = (labelW = "w-16") => (
+  const field = (labelW = 64) => (
     <div className="space-y-1.5">
-      {bar(`h-3.5 ${labelW}`)}
-      <div className="h-[42px] w-full animate-pulse rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)]" />
+      <Skeleton width={labelW} height={14} radius={4} />
+      <Skeleton width="100%" height={44} radius="var(--radius-control)" />
     </div>
   );
 
@@ -137,23 +152,37 @@ export function AuthFormSkeleton({
     return (
       <div className="lk-auth-form-skeleton" role="status" aria-label="正在加载注册表单">
         <span className="sr-only">正在加载注册表单…</span>
-        {field("w-16")}
+        {field(64)}
         <div className="space-y-2">
-          {field("w-16")}
-          {bar("h-2 w-full rounded-full")}
+          {field(64)}
+          <Skeleton width="100%" height={8} radius={999} />
         </div>
-        {field("w-16")}
+        {field(64)}
         <div className="space-y-2.5 pt-1">
           <div className="flex items-center gap-2.5">
-            {bar("h-4 w-4 shrink-0")}
-            {bar("h-3.5 w-48")}
+            <Skeleton width={16} height={16} radius={4} />
+            <Skeleton width={192} height={14} radius={4} />
           </div>
           <div className="flex items-center gap-2.5">
-            {bar("h-4 w-4 shrink-0")}
-            {bar("h-3.5 w-32")}
+            <Skeleton width={16} height={16} radius={4} />
+            <Skeleton width={128} height={14} radius={4} />
           </div>
         </div>
-        {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+        <Skeleton width="100%" height={44} radius="var(--radius-control)" />
+      </div>
+    );
+  }
+
+  if (variant === "reset") {
+    return (
+      <div className="lk-auth-form-skeleton" role="status" aria-label="正在加载重置密码表单">
+        <span className="sr-only">正在加载重置密码表单…</span>
+        <div className="space-y-2">
+          {field(72)}
+          <Skeleton width="100%" height={8} radius={999} />
+        </div>
+        {field(72)}
+        <Skeleton width="100%" height={44} radius="var(--radius-control)" />
       </div>
     );
   }
@@ -162,8 +191,8 @@ export function AuthFormSkeleton({
     return (
       <div className="lk-auth-form-skeleton" role="status" aria-label="正在加载表单">
         <span className="sr-only">正在加载表单…</span>
-        {field("w-16")}
-        {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+        {field(64)}
+        <Skeleton width="100%" height={44} radius="var(--radius-control)" />
       </div>
     );
   }
@@ -173,13 +202,13 @@ export function AuthFormSkeleton({
       <div className="lk-auth-form-skeleton" role="status" aria-label="正在加载邮箱验证页">
         <span className="sr-only">正在加载邮箱验证页…</span>
         <div className="space-y-3">
-          {bar("h-4 w-4/5")}
-          {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+          <Skeleton width="80%" height={16} radius={4} />
+          <Skeleton width="100%" height={44} radius="var(--radius-control)" />
         </div>
         <div className="space-y-3 border-t border-[var(--line)] pt-4">
-          {bar("h-4 w-36")}
-          {field("w-16")}
-          {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+          <Skeleton width={144} height={16} radius={4} />
+          {field(64)}
+          <Skeleton width="100%" height={44} radius="var(--radius-control)" />
         </div>
       </div>
     );
@@ -188,9 +217,9 @@ export function AuthFormSkeleton({
   return (
     <div className="lk-auth-form-skeleton" role="status" aria-label="正在加载登录表单">
       <span className="sr-only">正在加载登录表单…</span>
-      {field("w-16")}
-      {field("w-16")}
-      {bar("h-[42px] w-full rounded-[var(--radius-control)]")}
+      {field(64)}
+      {field(64)}
+      <Skeleton width="100%" height={44} radius="var(--radius-control)" />
     </div>
   );
 }
@@ -213,7 +242,7 @@ import {
   type PolicyItem,
 } from "../lib/api";
 import { safeNextPath } from "../lib/redirect";
-import { getWebOrigin, isLocalHostname } from "../lib/meta";
+import { getWebLegalUrl, getWebOrigin, isLocalHostname, isValidEmail } from "../lib/meta";
 import {
   readPlanIntentToken,
   resolvePostAuthDestination,
@@ -458,8 +487,6 @@ export function useGoogleOneTap({
     };
   }, [eligible, meta?.google_client_id, page, returnPath]);
 }
-
-const EMAIL_FORMAT_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function GoogleIcon() {
   return (
@@ -733,6 +760,7 @@ export function AuthNextStepView({
   onCancelClosure: () => Promise<void>;
   onReset: () => void;
 }) {
+  const { meta } = useAuth();
   const [mfaCode, setMfaCode] = useState("");
   const [supplyEmail, setSupplyEmail] = useState("");
   const [agreeTerms, setAgreeTerms] = useState(false);
@@ -832,7 +860,7 @@ export function AuthNextStepView({
             }
             if (nextState === "supply_email") {
               const cleanedEmail = supplyEmail.trim();
-              if (!cleanedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+              if (!cleanedEmail || !isValidEmail(cleanedEmail)) {
                 setLocalError("请填写有效的电子邮箱地址。");
                 return;
               }
@@ -882,7 +910,30 @@ export function AuthNextStepView({
                   if (e.target.checked) setPolicyVersionChanged(false);
                 }}
               />
-              <span>我已阅读并同意服务条款与隐私告知。</span>
+              <span>
+                我已阅读并同意
+                <a
+                  href={getWebLegalUrl("terms", meta)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={legalDocs.terms ? `当前生效版本：${legalDocs.terms.version}` : undefined}
+                  className="mx-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  服务条款
+                </a>
+                与
+                <a
+                  href={getWebLegalUrl("privacy", meta)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={legalDocs.privacy ? `当前生效版本：${legalDocs.privacy.version}` : undefined}
+                  className="ml-1 font-medium text-[var(--accent-ink)] underline underline-offset-2"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  隐私告知
+                </a>。
+              </span>
             </label>
             <label className="flex cursor-pointer items-center gap-2.5 text-[13px] leading-5 text-[var(--muted)]">
               <input
@@ -967,7 +1018,7 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
     headline: "品牌短链、文件与文本，一处安全分发",
     description: "登录控制台即可管理您的自定义域名、实时访问分析与高敏内容安全访问策略。",
     previewPath: "/launch-2026",
-    previewKicker: "自定义品牌短链 · 合成示例",
+    previewKicker: "自定义品牌短链 · 效果预览",
     previewStatus: "运行正常",
     metrics: [
       { label: "传输加密", value: "TLS 1.3" },
@@ -982,7 +1033,7 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
     headline: "完成验证后，启用专属品牌分发链路",
     description: "创建账号即可绑定自定义域名、同步生成矢量二维码，并按角色邀请团队成员协作。",
     previewPath: "/welcome-kit",
-    previewKicker: "空间首条分发预览 · 合成示例",
+    previewKicker: "空间首条分发预览",
     previewStatus: "自动签发就绪",
     metrics: [
       { label: "短链与二维码", value: "同步生成" },
@@ -997,7 +1048,7 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
     headline: "重置密码生效后，历史设备会话即时退出",
     description: "重置链接采用单次短时效令牌校验，保障您的工作空间、API 密钥与域名资产持续受控。",
     previewPath: "/sec-brief",
-    previewKicker: "高敏内容保护预览 · 合成示例",
+    previewKicker: "高敏内容保护预览",
     previewStatus: "会话防护生效",
     metrics: [
       { label: "重置令牌", value: "单次有效" },
@@ -1012,7 +1063,7 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
     headline: "任一设备点击邮件链接，当前页自动就绪",
     description: "验证电子邮箱后即刻激活空间完整能力，并确保重要安全告警与账单通知准确送达。",
     previewPath: "/team-docs",
-    previewKicker: "工作空间就绪预览 · 合成示例",
+    previewKicker: "工作空间就绪预览",
     previewStatus: "激活同步就绪",
     metrics: [
       { label: "跨端激活", value: "自动同步" },
@@ -1027,7 +1078,7 @@ const AUTH_STAGE_COPY: Record<AuthStageMode, AuthStageCopy> = {
     headline: "每项身份与授权变更，均由您显式确认",
     description: "第三方账号绑定、两步验证校验与退订确认均遵循最小权限原则，杜绝静默合并与误操作。",
     previewPath: "/secure-share",
-    previewKicker: "安全策略预览 · 合成示例",
+    previewKicker: "安全策略预览",
     previewStatus: "策略已生效",
     metrics: [
       { label: "身份确认", value: "显式授权" },
@@ -1147,7 +1198,7 @@ function VectorQrPreview() {
       {/* 时序与数据点阵 */}
       <path d="M9 1h2v1H9zm3 0h1v2h-1zm3 0h2v1h-2zM9 3h1v2H9zm4 1h2v1h-2zm-3 2h2v1h-2zm4 0h1v2h-1zM1 9h2v1H1zm4 0h2v2H5zm4 0h1v2H9zm3-1h2v2h-2zm4 1h2v1h-2zm4 0h2v2h-2zm3 0h2v1h-2zM0 11h1v2H0zm2 1h2v1H2zm4 0h2v2H6zm4-1h2v1h-2zm5 0h2v2h-2zm4 1h2v1h-2zm4 0h2v2h-2zM1 14h2v2H1zm4 1h1v2H5zm3-1h2v2H8zm4 0h2v1h-2zm3 1h2v2h-2zm4-1h1v2h-1zm3 1h2v1h-2zM9 18h2v2H9zm3 0h1v1h-1zm3 0h2v1h-2zm3 0h2v2h-2zm4 0h2v1h-2zM9 21h1v2H9zm2-1h2v2h-2zm4 1h2v2h-2zm3 0h1v3h-1zm3-1h2v2h-2zM11 23h2v2h-2zm5 1h2v1h-2zm5-1h3v2h-3z" />
       {/* 居中微标识模块 */}
-      <rect x="11" y="11" width="3" height="3" rx="0.4" fill="#2563eb" />
+      <rect x="11" y="11" width="3" height="3" rx="0.4" fill="var(--brand)" />
     </svg>
   );
 }
@@ -1440,7 +1491,7 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [captcha, setCaptcha] = useState<CaptchaSubmission | null>(null);
   const [captchaProvider, setCaptchaProvider] = useState<CaptchaProviderType>("none");
-  const [captchaReady, setCaptchaReady] = useState(true);
+  const [captchaReady, setCaptchaReady] = useState(false);
   const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(() =>
@@ -1619,7 +1670,7 @@ export function LoginPage() {
       nextFieldErrors.email = "请输入电子邮箱。";
       triggerShake(emailInputRef.current);
       firstInvalidEl = firstInvalidEl ?? (emailInputRef.current?.querySelector("input") ?? null);
-    } else if (!EMAIL_FORMAT_RE.test(email.trim())) {
+    } else if (!isValidEmail(email.trim())) {
       nextFieldErrors.email = "请输入有效的电子邮箱格式，例如 name@example.com。";
       triggerShake(emailInputRef.current);
       firstInvalidEl = firstInvalidEl ?? (emailInputRef.current?.querySelector("input") ?? null);
@@ -1909,7 +1960,7 @@ export function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [captcha, setCaptcha] = useState<CaptchaSubmission | null>(null);
   const [captchaProvider, setCaptchaProvider] = useState<CaptchaProviderType>("none");
-  const [captchaReady, setCaptchaReady] = useState(true);
+  const [captchaReady, setCaptchaReady] = useState(false);
   const [captchaRefreshKey, setCaptchaRefreshKey] = useState(0);
   const [pending, setPending] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -1947,7 +1998,7 @@ export function ForgotPasswordPage() {
       nextErrs.email = "请输入电子邮箱。";
       triggerShake(emailRef.current);
       firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
-    } else if (!EMAIL_FORMAT_RE.test(email.trim())) {
+    } else if (!isValidEmail(email.trim())) {
       nextErrs.email = "请输入有效的电子邮箱格式，例如 name@example.com。";
       triggerShake(emailRef.current);
       firstInvalid = firstInvalid ?? (emailRef.current?.querySelector("input") ?? null);
@@ -1988,7 +2039,7 @@ export function ForgotPasswordPage() {
       }
     >
       {loading || !meta || !captchaConfigReady ? (
-        <AuthFormSkeleton variant="recovery" />
+        <AuthFormSkeleton variant="reset" />
       ) : submitted ? (
         <Alert tone="ok" title="已受理请求">
           {import.meta.env.DEV && isLocalHostname()
@@ -2125,7 +2176,7 @@ export function ResetPasswordPage() {
       }
     >
       {loading || !meta ? (
-        <AuthFormSkeleton variant="recovery" />
+        <AuthFormSkeleton variant="reset" />
       ) : done ? (
         <div className="space-y-4">
           <Alert tone="ok" title="密码已重置">
@@ -2192,7 +2243,7 @@ export function ResetPasswordPage() {
 
 export function GithubCallbackPage() {
   const navigate = useNavigate();
-  const { refreshAuth } = useAuth();
+  const { refreshAuth, meta } = useAuth();
   const calledRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("正在校验 GitHub 回调状态…");
@@ -2238,6 +2289,55 @@ export function GithubCallbackPage() {
 
   const legalDocs = extractRequiredLegalDocs(policies);
 
+  const redirectAfterAuth = async (safeReturn?: string | null) => {
+    const authState = await refreshAuth();
+    let returnPlanIntent: string | null = null;
+    if (safeReturn) {
+      try {
+        const parsed = new URL(safeReturn, window.location.origin);
+        returnPlanIntent = readPlanIntentToken(parsed.searchParams.get("plan_intent"));
+      } catch {
+        returnPlanIntent = null;
+      }
+    }
+    const directNext =
+      safeReturn &&
+      safeReturn !== "/" &&
+      !safeReturn.startsWith("/login?") &&
+      !safeReturn.startsWith("/register?")
+        ? safeReturn
+        : null;
+    const activeIntent = returnPlanIntent ?? readPlanIntentToken();
+    const dest = resolvePostAuthDestination({
+      safeNext: directNext,
+      planIntent: activeIntent,
+      workspaces: authState.workspaces,
+      handoffTicket: readPendingHandoffTicket(),
+      defaultTarget: "workspace",
+    });
+    if (dest.kind === "external_replace") {
+      window.location.replace(dest.href);
+      return;
+    }
+    if (dest.to === "/w/$slug/billing") {
+      await navigate({
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
+      });
+      return;
+    }
+    if (dest.to === "/w/$slug/resources") {
+      await navigate({
+        to: dest.to,
+        params: dest.params,
+        search: dest.search as never,
+      });
+      return;
+    }
+    await navigate({ to: "/", search: dest.search as never });
+  };
+
   useEffect(() => {
     if (calledRef.current) return;
     calledRef.current = true;
@@ -2259,53 +2359,8 @@ export function GithubCallbackPage() {
         const result = await exchangeGithubCode(code, state);
         if (result.next === "complete") {
           setStatus("授权成功，正在进入工作空间…");
-          const authState = await refreshAuth();
           const safeReturn = safeNextPath((result as { return_path?: string }).return_path);
-          let returnPlanIntent: string | null = null;
-          if (safeReturn) {
-            try {
-              const parsed = new URL(safeReturn, window.location.origin);
-              returnPlanIntent = readPlanIntentToken(parsed.searchParams.get("plan_intent"));
-            } catch {
-              returnPlanIntent = null;
-            }
-          }
-          const directNext =
-            safeReturn &&
-            safeReturn !== "/" &&
-            !safeReturn.startsWith("/login?") &&
-            !safeReturn.startsWith("/register?")
-              ? safeReturn
-              : null;
-          const activeIntent = returnPlanIntent ?? readPlanIntentToken();
-          const dest = resolvePostAuthDestination({
-            safeNext: directNext,
-            planIntent: activeIntent,
-            workspaces: authState.workspaces,
-            handoffTicket: readPendingHandoffTicket(),
-            defaultTarget: "workspace",
-          });
-          if (dest.kind === "external_replace") {
-            window.location.replace(dest.href);
-            return;
-          }
-          if (dest.to === "/w/$slug/billing") {
-            await navigate({
-              to: dest.to,
-              params: dest.params,
-              search: dest.search as never,
-            });
-            return;
-          }
-          if (dest.to === "/w/$slug/resources") {
-            await navigate({
-              to: dest.to,
-              params: dest.params,
-              search: dest.search as never,
-            });
-            return;
-          }
-          await navigate({ to: "/", search: dest.search as never });
+          await redirectAfterAuth(safeReturn);
           return;
         }
         setNextStep(result.next);
@@ -2314,7 +2369,7 @@ export function GithubCallbackPage() {
         setError(formatApiError(err));
       }
     })();
-  }, [navigate, refreshAuth]);
+  }, [navigate, refreshAuth]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleFinishInline = async (event: FormEvent) => {
     event.preventDefault();
@@ -2324,7 +2379,7 @@ export function GithubCallbackPage() {
     }
     if (nextStep === "supply_email") {
       const cleanedEmail = email.trim();
-      if (!cleanedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+      if (!cleanedEmail || !isValidEmail(cleanedEmail)) {
         setError("请输入有效的电子邮箱地址。");
         return;
       }
@@ -2340,44 +2395,88 @@ export function GithubCallbackPage() {
         ...(nextStep === "supply_email" ? { email: email.trim() } : {}),
       });
       if (res.next === "complete") {
-        const authState = await refreshAuth();
-        const dest = resolvePostAuthDestination({
-          safeNext: null,
-          planIntent: readPlanIntentToken(),
-          workspaces: authState.workspaces,
-          handoffTicket: readPendingHandoffTicket(),
-          defaultTarget: "workspace",
-        });
-        if (dest.kind === "external_replace") {
-          window.location.replace(dest.href);
-          return;
-        }
-        if (dest.to === "/w/$slug/billing") {
-          await navigate({
-            to: dest.to,
-            params: dest.params,
-            search: dest.search as never,
-          });
-          return;
-        }
-        if (dest.to === "/w/$slug/resources") {
-          await navigate({
-            to: dest.to,
-            params: dest.params,
-            search: dest.search as never,
-          });
-          return;
-        }
-        await navigate({ to: "/", search: dest.search as never });
+        await redirectAfterAuth(null);
         return;
       }
       setNextStep(res.next);
+      setChallenge(res.challenge ?? "");
     } catch (err) {
       setError(formatApiError(err));
     } finally {
       setSubmitting(false);
     }
   };
+
+  if (nextStep === "mfa" || nextStep === "closure_challenge") {
+    return (
+      <AuthNextStepView
+        nextState={nextStep}
+        challenge={challenge}
+        error={error}
+        submitting={submitting}
+        onSubmitMfa={async (code) => {
+          setError(null);
+          setSubmitting(true);
+          try {
+            const res = await verifyMfaLogin(challenge, code);
+            if (res.next === "complete") {
+              await redirectAfterAuth(null);
+              return;
+            }
+            setNextStep(res.next);
+            setChallenge(res.challenge ?? "");
+          } catch (err) {
+            setError(formatApiError(err));
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+        onSubmitSocialConsent={async (input) => {
+          setError(null);
+          setSubmitting(true);
+          try {
+            const res = await finishSocialSignup({
+              challenge,
+              terms_id: input.termsId,
+              privacy_id: input.privacyId,
+              marketing: input.marketing,
+              ...(input.email ? { email: input.email } : {}),
+            });
+            if (res.next === "complete") {
+              await redirectAfterAuth(null);
+              return;
+            }
+            setNextStep(res.next);
+            setChallenge(res.challenge ?? "");
+          } catch (err) {
+            setError(formatApiError(err));
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+        onCancelClosure={async () => {
+          setError(null);
+          setSubmitting(true);
+          try {
+            const res = await cancelAccountClosure(challenge);
+            if (res.next === "complete") {
+              await redirectAfterAuth(null);
+              return;
+            }
+            setNextStep(res.next);
+            setChallenge(res.challenge ?? "");
+          } catch (err) {
+            setError(formatApiError(err));
+          } finally {
+            setSubmitting(false);
+          }
+        }}
+        onReset={() => {
+          void navigate({ to: "/login", replace: true });
+        }}
+      />
+    );
+  }
 
   if (nextStep === "consent" || nextStep === "supply_email") {
     return (
@@ -2451,14 +2550,6 @@ export function GithubCallbackPage() {
         ) : nextStep === "verify_email" ? (
           <Alert tone="info" title="请先验证电子邮箱">
             我们已向您的邮箱发送验证邮件，请打开收件箱点击确认链接后再继续登录。
-          </Alert>
-        ) : nextStep === "mfa" ? (
-          <Alert tone="info" title="需要完成双重验证（MFA）">
-            您的账号已开启双重验证，请返回登录页输入动态验证码或备用恢复码完成登录。
-          </Alert>
-        ) : nextStep === "closure_challenge" ? (
-          <Alert tone="warn" title="账号处于注销冷静期">
-            当前账号已提交注销申请且仍在冷静期内，请返回登录页确认撤销注销并恢复使用，或保持注销进度。
           </Alert>
         ) : null}
         {error ? (

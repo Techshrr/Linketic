@@ -120,11 +120,15 @@ export function GlobeTrafficMap({
   const [resetting, setResetting] = useState(false);
   const [justReset, setJustReset] = useState(false);
   const resetFeedbackTimerRef = useRef<number | null>(null);
+  const justResetTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (resetFeedbackTimerRef.current !== null) {
         window.clearTimeout(resetFeedbackTimerRef.current);
+      }
+      if (justResetTimerRef.current !== null) {
+        window.clearTimeout(justResetTimerRef.current);
       }
     };
   }, []);
@@ -814,7 +818,10 @@ export function GlobeTrafficMap({
     resetFeedbackTimerRef.current = window.setTimeout(() => {
       setResetting(false);
     }, 520);
-    window.setTimeout(() => {
+    if (justResetTimerRef.current !== null) {
+      window.clearTimeout(justResetTimerRef.current);
+    }
+    justResetTimerRef.current = window.setTimeout(() => {
       setJustReset(false);
     }, 900);
   };
