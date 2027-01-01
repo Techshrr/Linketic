@@ -807,7 +807,7 @@ test("完整模拟发版流水线：--promote -> 正式 HTML -> tar.gz/manifest 
         fakeDocker,
         `#!/usr/bin/env bash
 cmd="$*"
-if [[ "$cmd" == *"find /app/rights"* ]]; then
+if [[ "$cmd" == *"/app/rights"* ]]; then
   cat "${rightsListPath}"
   exit 0
 fi
