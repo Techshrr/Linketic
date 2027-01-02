@@ -324,8 +324,18 @@ export async function revokeApiKey(wid: string, id: string): Promise<void> {
 }
 
 // -------- 出站通知回调（Webhook，仅 Owner + Step-Up） --------
-export type HookItem = components["schemas"]["Hook"];
-export type HookPage = components["schemas"]["HookPage"];
+import type { HookDeliveryStatus, HookDeliverySummary } from "./utmAndHooks";
+
+export type { HookDeliveryStatus, HookDeliverySummary };
+
+// 兼容尚未合入 schema.d.ts 的可选字段 delivery_enabled 与 last_delivery
+export type HookItem = Omit<components["schemas"]["Hook"], "last_delivery"> & {
+  last_delivery?: HookDeliverySummary | null;
+};
+export type HookPage = Omit<components["schemas"]["HookPage"], "items" | "delivery_enabled"> & {
+  items: HookItem[];
+  delivery_enabled?: boolean;
+};
 export type IssuedHookData = components["schemas"]["Issued"];
 
 export async function listHooks(
@@ -344,7 +354,7 @@ export async function listHooks(
     signal,
   });
   if (error || !data) throw toApiErr(response, error);
-  return data;
+  return data as HookPage;
 }
 
 export async function issueHook(

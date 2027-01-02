@@ -38,6 +38,7 @@ import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, getResourceStatusMeta } from "../lib/resourceStatus";
 import { formatReviewZh, getEdgeTestUrl } from "../lib/meta";
+import { mergeRoutingRulesUtm, utmFormFromFields } from "../lib/utmAndHooks";
 
 function toLocalDatetimeInputValue(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -127,6 +128,8 @@ export function ResourceDetailPage() {
   const [utmSource, setUtmSource] = useState("");
   const [utmMedium, setUtmMedium] = useState("");
   const [utmCampaign, setUtmCampaign] = useState("");
+  const [utmTerm, setUtmTerm] = useState("");
+  const [utmContent, setUtmContent] = useState("");
 
   const [addrDomainId, setAddrDomainId] = useState("");
   const [addrSlug, setAddrSlug] = useState("");
@@ -158,9 +161,12 @@ export function ResourceDetailPage() {
     setMaxClicks(resource.max_clicks != null ? String(resource.max_clicks) : "");
     setHttpStatus(resource.routing_rules?.http_status === 307 ? "307" : "302");
     setFallbackUrl(resource.routing_rules?.expiration_fallback_url ?? "");
-    setUtmSource(resource.routing_rules?.utm?.source ?? "");
-    setUtmMedium(resource.routing_rules?.utm?.medium ?? "");
-    setUtmCampaign(resource.routing_rules?.utm?.campaign ?? "");
+    const utmForm = utmFormFromFields(resource.routing_rules?.utm);
+    setUtmSource(utmForm.source);
+    setUtmMedium(utmForm.medium);
+    setUtmCampaign(utmForm.campaign);
+    setUtmTerm(utmForm.term);
+    setUtmContent(utmForm.content);
     setAddrDomainId(resource.domain_id);
   }, [resource?.id, resource?.version]);
 
@@ -302,19 +308,20 @@ export function ResourceDetailPage() {
     patch.active_from = activeFrom ? new Date(activeFrom).toISOString() : null;
     patch.expires_at = expiresAt ? new Date(expiresAt).toISOString() : null;
     patch.max_clicks = maxClicks.trim() ? Number(maxClicks.trim()) : null;
-    patch.routing_rules = {
-      http_status: httpStatus === "307" ? 307 : 302,
-      ...(fallbackUrl.trim() ? { expiration_fallback_url: fallbackUrl.trim() } : {}),
-      ...(utmSource.trim() || utmMedium.trim() || utmCampaign.trim()
-        ? {
-            utm: {
-              ...(utmSource.trim() ? { source: utmSource.trim() } : {}),
-              ...(utmMedium.trim() ? { medium: utmMedium.trim() } : {}),
-              ...(utmCampaign.trim() ? { campaign: utmCampaign.trim() } : {}),
-            },
-          }
-        : {}),
-    };
+    patch.routing_rules = mergeRoutingRulesUtm(
+      resource.routing_rules as Record<string, unknown> | undefined,
+      {
+        source: utmSource,
+        medium: utmMedium,
+        campaign: utmCampaign,
+        term: utmTerm,
+        content: utmContent,
+      },
+      {
+        httpStatus: httpStatus === "307" ? 307 : 302,
+        fallbackUrl,
+      },
+    ) as Parameters<typeof patchResource>[3]["routing_rules"];
     await applyPatch(patch, "访问与路由设置已保存。");
   };
 
@@ -725,6 +732,15 @@ export function ResourceDetailPage() {
                   </Field>
                   <Field label="UTM 活动（Campaign）">
                     {(props) => <TextInput {...props} value={utmCampaign} disabled={!canEdit} onChange={(e) => setUtmCampaign(e.target.value)} />}
+                  </Field>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="UTM 关键词（Term，选填）">
+                    {(props) => <TextInput {...props} value={utmTerm} disabled={!canEdit} onChange={(e) => setUtmTerm(e.target.value)} />}
+                  </Field>
+                  <Field label="UTM 内容（Content，选填）">
+                    {(props) => <TextInput {...props} value={utmContent} disabled={!canEdit} onChange={(e) => setUtmContent(e.target.value)} />}
                   </Field>
                 </div>
 
