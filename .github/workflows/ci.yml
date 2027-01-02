@@ -96,6 +96,20 @@ jobs:
           --health-interval=3s
           --health-timeout=3s
           --health-retries=20
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.12-alpine
+        env:
+          CLICKHOUSE_DB: linketic_analytics_r_test
+          CLICKHOUSE_USER: default
+          CLICKHOUSE_PASSWORD: ci_ephemeral_ch_password
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        ports:
+          - 127.0.0.1:8129:8123
+        options: >-
+          --health-cmd="wget -q -O - http://127.0.0.1:8123/ping"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -116,6 +130,13 @@ jobs:
           REGION: global
           PGTZ: UTC
           POSTGRES_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_test?sslmode=disable
+          POSTGRES_R_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_r_test?sslmode=disable
+          REDIS_R_URL: redis://127.0.0.1:63799/3
+          CLICKHOUSE_R_HTTP_URL: http://127.0.0.1:8129
+          CLICKHOUSE_R_DB: linketic_analytics_r_test
+          CLICKHOUSE_R_PASSWORD: ci_ephemeral_ch_password
+          BIO_TEST_POSTGRES_DSN: postgres://linketic_ci:ci_ephemeral_only_password@127.0.0.1:54329/linketic_b_test?sslmode=disable
+          BIO_TEST_REDIS_URL: redis://127.0.0.1:63799/4
           REDIS_URL: redis://127.0.0.1:63799/0
           SMTP_TEST_HOST: 127.0.0.1
           SMTP_TEST_PORT: "10259"
@@ -129,6 +150,26 @@ jobs:
           goose -dir db/postgres postgres "$POSTGRES_DSN" up
           test "$(psql -X "$POSTGRES_DSN" -Atc 'SHOW TimeZone')" = UTC
           psql -X "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -f qa/db-smoke.sql
+          psql -X "$POSTGRES_DSN" -v ON_ERROR_STOP=1 -c "CREATE DATABASE linketic_r_test;" -c "CREATE DATABASE linketic_b_test;"
+          goose -dir db/postgres postgres "$POSTGRES_R_DSN" up
+          goose -dir db/postgres postgres "$BIO_TEST_POSTGRES_DSN" up
+          python3 - <<'PY'
+          import glob, os, urllib.parse, urllib.request
+          base = os.environ["CLICKHOUSE_R_HTTP_URL"].rstrip("/")
+          db = os.environ["CLICKHOUSE_R_DB"]
+          pw = os.environ["CLICKHOUSE_R_PASSWORD"]
+          url = f"{base}/?database={urllib.parse.quote(db)}&user=default&password={urllib.parse.quote(pw)}"
+          for path in sorted(glob.glob("db/clickhouse/*.sql")):
+              lines = [ln for ln in open(path, encoding="utf-8").read().splitlines() if not ln.lstrip().startswith("--")]
+              for stmt in "\n".join(lines).split(";"):
+                  q = stmt.strip()
+                  if not q:
+                      continue
+                  req = urllib.request.Request(url, data=q.encode("utf-8"), method="POST")
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      resp.read()
+              print(f"CH applied: {path}")
+          PY
           go run ./cmd/seed
           go run ./cmd/seed
           set -o pipefail
