@@ -1,16 +1,17 @@
-# 仅排除开发期基线、历史档案、补丁、归档与日志；完整保留 Dockerfile COPY 所需源码、dist、compliance、product、db 与 ops/docker。
+# 仅排除开发期基线、历史档案、根目录 /dist 发行输出、补丁、归档与日志；保留 Dockerfile COPY 所需源码、apps/*/dist/、compliance、product、db 与 ops/docker。
 .git
 .github
 .local
 .venv
 node_modules
 qa/scope
+**/qa/scope
 archive
-dist
-*.patch
-*.zip
-*.tar.gz
-*.tgz
-*.log
+/dist
+**/*.patch
+**/*.zip
+**/*.tar.gz
+**/*.tgz
+**/*.log
 .env
 .env.*
