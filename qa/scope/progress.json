@@ -1,5 +1,15 @@
 {
-  "additions": {},
+  "additions": {
+    "N001": "新增 API routingCapabilities: GET /workspaces/{wid}/routing/capabilities（R01 查询工作空间智能分流能力与开关状态）",
+    "N002": "新增 API recordConversion: POST /workspaces/{wid}/conversions（R09 回传转化事件，幂等去重）",
+    "N003": "新增 API revokeConversion: DELETE /workspaces/{wid}/conversions/{id}（R09 撤销转化事件）",
+    "N004": "新增 API listConversions: GET /workspaces/{wid}/conversions（R09 查询转化归因事件列表）",
+    "N005": "新增 API conversionSummary: GET /workspaces/{wid}/conversions/summary（R09 查询转化归因汇总）",
+    "N006": "新增 API listHookDeliveries: GET /workspaces/{wid}/hooks/{id}/deliveries（W02 查询回调投递记录与死信明细）",
+    "N007": "新增 API replayHookDelivery: POST /workspaces/{wid}/hooks/{id}/deliveries/{eventId}/replay（W03 人工显式重放历史投递或死信事件）",
+    "N008": "新增 API rotateHook: POST /workspaces/{wid}/hooks/{id}/rotate（W04 轮换回调签名密钥并可选开启双签过渡期）",
+    "N009": "新增 API revokePreviousHookSecret: POST /workspaces/{wid}/hooks/{id}/revoke-previous-secret（W04 立即废止双签过渡期旧签名密钥）"
+  },
   "records": {
     "Q01": {
       "state": "通过",
@@ -464,6 +474,266 @@
       "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
       "reviewer": "b0-verifier",
       "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "R01": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "R02": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "R03": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "R04": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "R05": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "R06": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "R07": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "R08": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "R09": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "B01": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "B02": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "B03": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "B04": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "B05": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "B06": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "B07": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "B08": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "B09": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T01": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T02": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T03": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T04": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T05": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T06": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T07": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T08": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T09": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T10": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T11": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T12": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T13": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T14": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T15": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T16": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T17": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T18": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T19": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T20": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "T21": {
+      "state": "待复验",
+      "evidence": "evidence/B-bio-21-themes-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "W01": {
+      "state": "待复验",
+      "evidence": "evidence/W-webhook-lifecycle-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "W02": {
+      "state": "待复验",
+      "evidence": "evidence/W-webhook-lifecycle-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "W03": {
+      "state": "待复验",
+      "evidence": "evidence/W-webhook-lifecycle-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "W04": {
+      "state": "待复验",
+      "evidence": "evidence/W-webhook-lifecycle-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "N001": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "N002": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "N003": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "N004": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "N005": {
+      "state": "待复验",
+      "evidence": "evidence/R-routing-analytics-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "N006": {
+      "state": "待复验",
+      "evidence": "evidence/W-webhook-lifecycle-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "N007": {
+      "state": "待复验",
+      "evidence": "evidence/W-webhook-lifecycle-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "N008": {
+      "state": "待复验",
+      "evidence": "evidence/W-webhook-lifecycle-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
+    },
+    "N009": {
+      "state": "待复验",
+      "evidence": "evidence/W-webhook-lifecycle-draft.md",
+      "next": "待 Batch 1 双路独立验证智能体复跑真实业务入口与 Playwright 后置为通过"
     }
   }
 }

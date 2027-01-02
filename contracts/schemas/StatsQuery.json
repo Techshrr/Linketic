@@ -23,6 +23,8 @@
         "referer",
         "utm_source",
         "ab_variant",
+        "route_kind",
+        "route_branch",
         "resource"
       ]
     },

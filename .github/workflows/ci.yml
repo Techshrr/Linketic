@@ -353,6 +353,8 @@ jobs:
         run: node --test tests/release/test_html_hygiene.mjs
       - name: 执行认证、主题、跨站会话、套餐及升级命令单元测试
         run: node --experimental-strip-types --test apps/dashboard/src/lib/*.test.ts apps/web/src/lib/*.test.ts apps/admin/src/lib/*.test.ts packages/ui/src/utils/theme.test.ts
+      - name: 执行 Webhook 接收端 Node 零依赖验签示例测试
+        run: node --test examples/webhook-receiver/node/verify.test.mjs
       - name: 执行更新日志离线校验与静态 HTML 门禁
         run: |
           node scripts/validate-changelog.mjs --check-html apps/web/dist

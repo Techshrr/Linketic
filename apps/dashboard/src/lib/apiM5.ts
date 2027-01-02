@@ -9,18 +9,12 @@ import {
 import type { components } from "@linketic/api-client";
 import { BIO_THEME_REGISTRY, type BioThemeId } from "./bioThemes";
 
-export type BioTheme = Omit<components["schemas"]["Theme"], "preset_id"> & {
-  preset_id: BioThemeId;
-};
-export type BioDoc = Omit<components["schemas"]["Bio"], "theme"> & {
-  theme: BioTheme;
-};
+export type BioTheme = components["schemas"]["Theme"];
+export type BioDoc = components["schemas"]["Bio"];
 export type BioBlock = components["schemas"]["Block"];
 export type BioProfile = components["schemas"]["Profile"];
 export type BioSeo = components["schemas"]["Seo"];
-export type BioDraftResponse = Omit<components["schemas"]["Draft"], "draft"> & {
-  draft: BioDoc;
-};
+export type BioDraftResponse = components["schemas"]["Draft"];
 
 export interface BioDraftWithETag {
   data: BioDraftResponse;
@@ -45,13 +39,13 @@ export async function createBioResource(
   },
 ): Promise<ResourceWithETag> {
   const csrf = await ensureCsrf();
-  const body = {
+  const body: components["schemas"]["CreateBio"] = {
     resource_type: "bio",
     domain_id: input.domain_id,
     content_payload: input.content_payload,
     ...(input.root ? { root: true } : input.slug ? { slug: input.slug } : {}),
     ...(input.title ? { title: input.title } : {}),
-  } as unknown as components["schemas"]["CreateBio"];
+  };
   const { data, error, response } = await apiClient.POST("/workspaces/{wid}/resources", {
     params: {
       path: { wid },
@@ -77,7 +71,7 @@ export async function getBioDraft(
   });
   if (error || !data) throw toApiErr(response, error);
   return {
-    data: data as unknown as BioDraftResponse,
+    data,
     etag: response.headers.get("ETag") ?? `"${data.version}"`,
   };
 }
@@ -98,11 +92,11 @@ export async function saveBioDraft(
         "X-CSRF-Token": csrf,
       },
     },
-    body: draft as unknown as components["schemas"]["Bio"],
+    body: draft,
   });
   if (error || !data) throw toApiErr(response, error);
   return {
-    data: data as unknown as BioDraftResponse,
+    data,
     etag: response.headers.get("ETag") ?? `"${data.version}"`,
   };
 }

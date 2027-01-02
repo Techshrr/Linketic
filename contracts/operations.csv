@@ -254,3 +254,12 @@ staffGetPromos,GET,/staff/settings/promos,读取节日活动配置,staff:ops,V1,
 staffUpdatePromos,PUT,/staff/settings/promos,更新节日活动配置,staff:super_admin,V1,object,object
 staffTogglePromoHeaderNav,POST,/staff/settings/promos/{slug}/header-nav,切换活动顶部导航入口,staff:super_admin,V1,object,object
 staffGetSystemHealth,GET,/staff/system/health,内部基础设施健康检查,staff:ops,V1,-,object
+routingCapabilities,GET,/workspaces/{wid}/routing/capabilities,查询工作空间智能分流能力与开关状态,viewer,V1,-,RoutingCapabilities
+recordConversion,POST,/workspaces/{wid}/conversions,回传转化事件（幂等去重）,scope:resources.write,V1,RecordConversionInput,RecordConversionResult
+revokeConversion,DELETE,/workspaces/{wid}/conversions/{id},撤销转化事件,scope:resources.write,V1,-,Ok
+listConversions,GET,/workspaces/{wid}/conversions,查询转化归因事件列表,scope:analytics.read,V1,-,ConversionPage
+conversionSummary,GET,/workspaces/{wid}/conversions/summary,查询转化归因汇总,scope:analytics.read,V1,-,ConversionSummary
+listHookDeliveries,GET,/workspaces/{wid}/hooks/{id}/deliveries,查询回调投递记录与死信明细,owner,V1,-,HookDeliveryPage
+replayHookDelivery,POST,/workspaces/{wid}/hooks/{id}/deliveries/{eventId}/replay,人工显式重放历史投递或死信事件,owner+stepup,V1,ReplayHookDeliveryInput,ReplayHookDeliveryResult
+rotateHook,POST,/workspaces/{wid}/hooks/{id}/rotate,轮换回调签名密钥并可选开启双签过渡期,owner+stepup,V1,RotateHookInput,RotateHookResult
+revokePreviousHookSecret,POST,/workspaces/{wid}/hooks/{id}/revoke-previous-secret,立即废止处于双签过渡期的旧签名密钥,owner+stepup,V1,-,RevokePreviousHookSecretResult
