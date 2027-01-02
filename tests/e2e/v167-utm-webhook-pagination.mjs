@@ -466,14 +466,22 @@ async function runUtmFiveFieldsAndTemplates(page, wsA, suffix) {
 
 async function seedUtmTemplatesTo(page, wid, targetCount, prefix) {
   let { items } = await listAllCursorItems(page, `/workspaces/${wid}/utm`, 50);
+  const existingNames = new Set(items.map((item) => item.name));
+  let seq = items.length + 1;
   while (items.length < targetCount) {
-    const idx = items.length + 1;
+    let name = `${prefix}-${String(seq).padStart(3, "0")}`;
+    while (existingNames.has(name)) {
+      seq += 1;
+      name = `${prefix}-${String(seq).padStart(3, "0")}`;
+    }
     const res = await browserApi(page, "POST", `/workspaces/${wid}/utm`, {
-      name: `${prefix}-${String(idx).padStart(3, "0")}`,
-      fields: { source: "seed", term: `term-${idx}`, content: `content-${idx}` },
+      name,
+      fields: { source: "seed", term: `term-${seq}`, content: `content-${seq}` },
     });
-    assert.ok(res.ok, `批量创建 UTM 模板失败(${idx}): ${res.status} ${res.text}`);
+    assert.ok(res.ok, `批量创建 UTM 模板失败(${seq}): ${res.status} ${res.text}`);
+    existingNames.add(name);
     items.push(res.json);
+    seq += 1;
   }
   return (await listAllCursorItems(page, `/workspaces/${wid}/utm`, 50)).items;
 }
@@ -502,8 +510,8 @@ async function runUtmPagination(page, wsA, wsB, suffix) {
   const hasMoreAfterDelete = await page.getByRole("button", { name: "加载更多模板" }).count();
   assert.equal(hasMoreAfterDelete, 0, "末页唯一模板删光后不应残留「加载更多模板」按钮");
 
-  // 补齐到 101 条分页校验 + 旧记录可操作
-  await seedUtmTemplatesTo(page, wsA.id, 101, prefix);
+  // 补齐到 101 条分页校验 + 旧记录可操作（使用独立批次前缀避免与已删/未删模板撞名）
+  await seedUtmTemplatesTo(page, wsA.id, 101, `${prefix}-b2`);
   await openCreateUrlDrawer(page, wsA.slug);
   await page.getByText("已加载 50 个模板（还有更多）").waitFor({ timeout: 10_000 });
   await page.getByRole("button", { name: "加载更多模板" }).click();
