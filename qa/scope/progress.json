@@ -1,0 +1,469 @@
+{
+  "additions": {},
+  "records": {
+    "Q01": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O1-01": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O1-02": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O1-03": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O1-04": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O1-05": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O1-06": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O1-07": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O1-08": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O2-01": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O2-02": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O2-03": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O2-04": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O3-01": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O3-02": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O3-03": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O3-04": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O4-01": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O4-02": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O4-03": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O4-04": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-01": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-02": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-03": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-04": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-05": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-06": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-07": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-08": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-09": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-10": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "O5-11": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D01": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D02": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D03": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D04": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D05": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D06": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D07": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D08": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D09": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D10": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D11": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D12": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D13": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D14": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D15": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D16": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D17": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D18": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D19": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D20": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D21": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D22": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D23": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D24": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D25": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "D26": {
+      "state": "通过",
+      "sha": "b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8",
+      "test": "只读逐节核对 archive/ 5 份原案与 docs/01-26 正文、check.py 校验 6 份基线 CSV 与 8 项淘汰红线",
+      "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
+      "reviewer": "b0-verifier",
+      "evidence": "evidence/Q01-origins-chapters-audit.md"
+    }
+  }
+}

@@ -1,5 +1,32 @@
 # 实施进度
 
+## 2027-01-03 · Batch 0：全量规划基线落库（qa/scope）、Q01 原案与章节映射、入口终点更新及 R 修复前复现
+
+基于 `main`（`b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8`，分支 `chore/full-scope-baseline-and-q01`），仅落库持续验收基线、审计文档、入口终点更新、发行排除加固与 R 批修复前失败证据（零业务代码、数据库迁移、`go.mod`/`pnpm-lock.yaml` 或历史 Tag 变更）。
+
+- **隔离测试环境四件套（网络 `lk_full_test_net`，4/4 healthy，未触碰既有 4 个 `openforum-*` 容器）**：
+  - `lk_full_test_pg`（`postgres:16-alpine`）：`127.0.0.1:54339->5432`，`goose up` 迁至 `v15`，连续两次 `go run ./cmd/seed` 幂等通过（`users=6, workspaces=3, staff=6, legal_versions=3`）。
+  - `lk_full_test_redis`（`redis:7-alpine`）：`127.0.0.1:63789->6379`。
+  - `lk_full_test_mailpit`（`axllent/mailpit:v1.21.8`）：SMTP `127.0.0.1:10259->1025`，Web/API `127.0.0.1:8025->8025`（`/api/v1/messages` HTTP 200）。
+  - `lk_full_test_ch`（`clickhouse/clickhouse-server:24.12-alpine`）：HTTP `127.0.0.1:8129->8123`，Native `127.0.0.1:19009->9000`（宿主机 `9009` 属 Windows TCP 排除端口，未改宿主机设置）；顺序执行 `db/clickhouse/001_analytics.sql` 与 `002_analytics_status_geo.sql`（两次重跑幂等均 HTTP 200），已确认 `analytics_events` 共 27 列且含 `http_status` 与 `outcome`。
+  - 缓存镜像核查：`cgr.dev/chainguard/minio`（`sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7`）本机已缓存，按计划暂未启动。
+- **R01 / R04 修复前真实失败证据（`qa/scope/evidence/R-before-repro.txt`，纯 LF、脱敏零密钥）**：
+  - 受测提交 `b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8`，在临时 detached worktree 复现 `go test -count=1 -v ./internal/resources -run '^TestRouteWeightContract$'`（`EXIT_CODE=1`）：
+    - `total99` / `total101` / `duplicate` / `spaceDuplicate` 4 项反例真实失败（均 `valid=false, got err=<nil>`）；`valid` PASS。
+- **全量基线 `qa/scope/` 与 `Q01` 首轮审计（471 项核对行，恢复入口）**：
+  - 原样落库 `baseline.json`、`check.py` 与 `matrix/{features,api,acceptance,chapters,origins,themes}.csv`（LF 归一化后 SHA-256 严格一致）：`features.csv=70`（`待核=69 待复验=1`）、`api.csv=255`、`acceptance.csv=68`、`chapters.csv=26`、`origins.csv=31`、`themes.csv=21`，共 **471 项**（当前证据记录齐全 0 项，未结 471 项）。
+  - `qa/scope/evidence/Q01-origins-chapters-audit.md`：逐节映射 `O1-01..O5-11`（31 行）与 `D01..D26`（26 行）至现行章节与功能编号，明确列出并防护全部 8 项淘汰默认值。
+  - `qa/scope/progress.json`：`Q01`、`O1-01..O5-11`、`D01..D26` 共 **58 项**均暂标 `待复验`（待 `b0-verifier` 复核放行后再补齐 5 字段置 `通过`）。
+  - 入口终点更新：`ANTIGRAVITY-START.txt`、`docs/01-charter.md`、`docs/02-delivery.md`、`docs/26-roadmap.md` 取消旧「M8 为终点 / V1.1 与 V2 独立排期」，改为以 `qa/scope/check.py --final` 收口；`README.md` 仅在「开发者索引」新增 `qa/scope/README.md` 与 `qa/scope/progress.json` 链接。
+  - **恢复入口**：任何新会话或上下文中断后，先运行 `.venv\Scripts\python.exe qa/scope/check.py --pending`，再阅读本文件顶部最近批次条目，严禁重置 `qa/scope/progress.json`。
+- **发行与 Docker 排除规则加固**：
+  - `.dockerignore`：将 `*.patch`、`*.zip`、`*.tar.gz`、`*.tgz`、`*.log` 改为 `**/` 递归前缀，补 `**/qa/scope`，将 `dist` 改为 `/dist` 并修正注释明确「仅排除根目录 `/dist` 发行输出，保留 `apps/*/dist/`」。
+  - `scripts/build-release.sh`：安全门禁 `find` 的 5 处 `-name` 改为 `-iname`，与 `scripts/build-release.ps1`、`scripts/build-docker-bundle.mjs`、`scripts/verify-release-artifacts.mjs` 的大小写不敏感校验对齐。
+- **验证状态与未联调说明**：
+  - 本提交本地实测通过（全部 `EXIT=0`）：`qa/scope/check.py`（471 项，证据齐全 0，未结 471）、`D:\Git\bin\bash.exe -n scripts/build-release.sh`、`qa/validate.py`（255 operations / 19 schemas / 30 cases / 49 邮件模板）、`route_parity_check.mjs`（255/255，`0 missing`，`0 V1.1`）、`m0_static_audit.mjs`（`findings: 0`, `warnings: 20` 既有人工复核项）、`scripts/rights-inventory.py`（清单一致）；`qa/scope/evidence/R-before-repro.txt` 校验为纯 LF、脱敏零密钥。
+  - 待 `b0-verifier` 复核新提交 `.dockerignore` 与 `scripts/build-release.sh` 放行后补齐 `Q01`/`O1-01..O5-11`/`D01..D26` 的 5 字段置 `通过`。
+  - 真实生产服务器、宝塔/1Panel Web 面板及第三方外部服务连通性尚未验证；Batch 0 完成后按顺序推进 R/B/W/C/I/E/P/X/F 各批次。
+
 ## 2027-01-02 · v1.6.7 独立复核补修：边缘 UTM 生效、Webhook 七事件异步投递闭环、五字段回填与游标分页（分支 `fix/v1.6.7-utm-webhook-review-remediation`，Schema `v15`）
 
 基于 `main`（`74672bfb4b087f434ef237e0f2eb276120fb20ae`，`v1.6.6` 发布后更新日志同步提交），`VERSION=1.6.7`，PostgreSQL `ExpectedSchema=15`（零新增数据库迁移，零新增 `go.mod`/`go.sum`/`package.json`/`pnpm-lock.yaml` 依赖；保留 `v1.6.0–v1.6.6 → v1.6.7` 无损平滑升级与回滚兼容性）。

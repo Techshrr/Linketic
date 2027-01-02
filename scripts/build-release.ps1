@@ -174,6 +174,17 @@ $Manifest = @{
 } | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText("$Stage\manifest.json", $Manifest + "`n", [System.Text.UTF8Encoding]::new($false))
 
+# 安全门禁：禁止 qa/scope、补丁、压缩包或临时日志混入原生发行包暂存区
+$ForbiddenHits = Get-ChildItem -Path $Stage -Recurse -Force | Where-Object {
+  $rel = $_.FullName.Substring($Stage.Length).Replace('\', '/').TrimStart('/')
+  $rel -match '(^|/)qa/scope(/|$)' -or
+  $rel -match '\.(patch|zip|tar\.gz|tgz|log)$'
+}
+if ($ForbiddenHits) {
+  $HitList = ($ForbiddenHits | ForEach-Object { $_.FullName.Substring($Stage.Length).Replace('\', '/').TrimStart('/') }) -join ', '
+  throw "安全阻断：发行包暂存区包含禁止条目（qa/scope、补丁、压缩包或日志）：$HitList"
+}
+
 $Archive = Join-Path $OutDir "linketic-v$Version-linux-amd64.tar.gz"
 # Windows 原生 tar.exe 会把 NTFS 文件写成 0666（丢失可执行位），统一改用 Python tarfile 写入精确 POSIX 权限：
 # 目录=0755，bin/* 及 ops/install.sh、ops/linketicctl、ops/upgrade/*.sh=0755，其余普通文件=0644。

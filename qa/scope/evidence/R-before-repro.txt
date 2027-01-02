@@ -1,0 +1,27 @@
+问题编号: R01, R04
+受测提交: b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8
+测试文件: internal/resources/route_validation_test.go (复制自 D:\Project\Linketic-Full-Dev-Kit\patch\route_validation_test.go.example)
+执行命令: go test -count=1 -v ./internal/resources -run '^TestRouteWeightContract$'
+采集时间(UTC): 2027-01-02T18:46:22Z
+================================================================
+=== RUN   TestRouteWeightContract
+=== RUN   TestRouteWeightContract/total99
+    route_validation_test.go:26: valid=false, got err=<nil>
+=== RUN   TestRouteWeightContract/total101
+    route_validation_test.go:26: valid=false, got err=<nil>
+=== RUN   TestRouteWeightContract/duplicate
+    route_validation_test.go:26: valid=false, got err=<nil>
+=== RUN   TestRouteWeightContract/spaceDuplicate
+    route_validation_test.go:26: valid=false, got err=<nil>
+=== RUN   TestRouteWeightContract/valid
+--- FAIL: TestRouteWeightContract (0.00s)
+    --- FAIL: TestRouteWeightContract/total99 (0.00s)
+    --- FAIL: TestRouteWeightContract/total101 (0.00s)
+    --- FAIL: TestRouteWeightContract/duplicate (0.00s)
+    --- FAIL: TestRouteWeightContract/spaceDuplicate (0.00s)
+    --- PASS: TestRouteWeightContract/valid (0.00s)
+FAIL
+FAIL	github.com/linketic/linketic/internal/resources	0.510s
+FAIL
+================================================================
+EXIT_CODE=1

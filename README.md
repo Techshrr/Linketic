@@ -119,6 +119,7 @@
 - **本地开发与验收入口**：`pnpm run doctor` → `pnpm infra:up` → `pnpm db:migrate` → `pnpm db:seed` → `pnpm dev`
 - **常用校验命令**：`pnpm lint` / `pnpm typecheck` / `pnpm test` / `pnpm build` / `node tests/contract/route_parity_check.mjs` / `node scripts/upgrade-drill.mjs` / `node scripts/dr-drill.mjs` / `node scripts/rollback-drill.mjs` / `node scripts/release-gate.mjs --env-file ops/env.example`
 - **运行时配置矩阵**：[docs/runtime-config-matrix.md](docs/runtime-config-matrix.md)
+- **全量范围与持续进度（仅开发/验收，不入发行包）**：[qa/scope/README.md](qa/scope/README.md) · [qa/scope/progress.json](qa/scope/progress.json)
 - **邮件模板对照表（49 套）**：[qa/audit/mail-template-matrix.md](qa/audit/mail-template-matrix.md)
 - **历史交付与规范**：[AGENTS.md](AGENTS.md) · [PROGRESS.md](PROGRESS.md) · [contracts/openapi.yaml](contracts/openapi.yaml) · [contracts/operations.csv](contracts/operations.csv) · [db/catalog.md](db/catalog.md) · [product/plans.json](product/plans.json) · [product/legal/README.md](product/legal/README.md) · [ops/env.example](ops/env.example) · [qa/VERIFICATION.md](qa/VERIFICATION.md) · [qa/acceptance.csv](qa/acceptance.csv) · `archive/`（历史备份不参与执行）
 
