@@ -305,15 +305,16 @@ async function runUtmFiveFieldsAndTemplates(page, wsA, suffix) {
   await page.getByLabel(/Term（关键词|Term/).fill("kw-alpha");
   await page.getByLabel(/Content（内容|Content/).fill("hero-banner");
 
-  const fullPostReqPromise = page.waitForRequest(
-    (req) =>
-      req.method() === "POST" &&
-      req.url().includes(`/api/v1/workspaces/${wsA.id}/resources`) &&
-      !req.url().includes("/batch"),
-  );
-  await page.getByRole("button", { name: "创建短网址" }).click();
-  const fullPostReq = await fullPostReqPromise;
-  const fullPostBody = JSON.parse(fullPostReq.postData() || "{}");
+  const [fullPostResp] = await Promise.all([
+    page.waitForResponse(
+      (resp) =>
+        resp.request().method() === "POST" &&
+        resp.url().includes(`/api/v1/workspaces/${wsA.id}/resources`) &&
+        !resp.url().includes("/batch"),
+    ),
+    page.getByRole("button", { name: "创建短网址" }).click(),
+  ]);
+  const fullPostBody = JSON.parse(fullPostResp.request().postData() || "{}");
   assert.deepEqual(fullPostBody.routing_rules?.utm, {
     source: "wechat",
     medium: "social",
@@ -321,12 +322,11 @@ async function runUtmFiveFieldsAndTemplates(page, wsA, suffix) {
     term: "kw-alpha",
     content: "hero-banner",
   });
+  assert.equal(fullPostResp.status(), 201, `创建五字段短链预期返回 201，实得 ${fullPostResp.status()}`);
+  const fullResource = await fullPostResp.json();
+  assert.ok(fullResource?.id, "POST /resources 响应缺少 id 字段");
 
   await page.getByText("审核已通过，短链已生效").waitFor({ timeout: 20_000 });
-  const fullResp = await browserApi(page, "GET", `/workspaces/${wsA.id}/resources?q=${encodeURIComponent(fullSlug)}&limit=10`);
-  assert.ok(fullResp.ok, `查询刚创建短链失败: ${fullResp.status}`);
-  const fullResource = (fullResp.json?.items ?? []).find((r) => r.slug === fullSlug);
-  assert.ok(fullResource, "未找到五字段新建短链");
 
   await waitForEdgeRedirect(fullSlug, SHORT_HOST, {
     utm_source: "wechat",
@@ -347,12 +347,20 @@ async function runUtmFiveFieldsAndTemplates(page, wsA, suffix) {
   await page.getByRole("button", { name: "存为模板" }).click();
   await page.getByText(/已保存 UTM 模板/).waitFor({ timeout: 10_000 });
 
-  const termReqPromise = page.waitForRequest(
-    (req) => req.method() === "POST" && req.url().includes(`/api/v1/workspaces/${wsA.id}/resources`),
-  );
-  await page.getByRole("button", { name: "创建短网址" }).click();
-  const termReqBody = JSON.parse((await termReqPromise).postData() || "{}");
+  const [termPostResp] = await Promise.all([
+    page.waitForResponse(
+      (resp) =>
+        resp.request().method() === "POST" &&
+        resp.url().includes(`/api/v1/workspaces/${wsA.id}/resources`) &&
+        !resp.url().includes("/batch"),
+    ),
+    page.getByRole("button", { name: "创建短网址" }).click(),
+  ]);
+  const termReqBody = JSON.parse(termPostResp.request().postData() || "{}");
   assert.deepEqual(termReqBody.routing_rules?.utm, { term: "only-term-val" });
+  assert.equal(termPostResp.status(), 201, `创建仅填 term 短链预期返回 201，实得 ${termPostResp.status()}`);
+  const termResource = await termPostResp.json();
+  assert.ok(termResource?.id, "POST /resources(term) 响应缺少 id 字段");
   await page.getByText("审核已通过，短链已生效").waitFor({ timeout: 20_000 });
   await waitForEdgeRedirect(termSlug, SHORT_HOST, { utm_term: "only-term-val" });
 
@@ -366,12 +374,20 @@ async function runUtmFiveFieldsAndTemplates(page, wsA, suffix) {
   await page.getByRole("button", { name: "存为模板" }).click();
   await page.getByText(/已保存 UTM 模板/).waitFor({ timeout: 10_000 });
 
-  const contentReqPromise = page.waitForRequest(
-    (req) => req.method() === "POST" && req.url().includes(`/api/v1/workspaces/${wsA.id}/resources`),
-  );
-  await page.getByRole("button", { name: "创建短网址" }).click();
-  const contentReqBody = JSON.parse((await contentReqPromise).postData() || "{}");
+  const [contentPostResp] = await Promise.all([
+    page.waitForResponse(
+      (resp) =>
+        resp.request().method() === "POST" &&
+        resp.url().includes(`/api/v1/workspaces/${wsA.id}/resources`) &&
+        !resp.url().includes("/batch"),
+    ),
+    page.getByRole("button", { name: "创建短网址" }).click(),
+  ]);
+  const contentReqBody = JSON.parse(contentPostResp.request().postData() || "{}");
   assert.deepEqual(contentReqBody.routing_rules?.utm, { content: "only-content-val" });
+  assert.equal(contentPostResp.status(), 201, `创建仅填 content 短链预期返回 201，实得 ${contentPostResp.status()}`);
+  const contentResource = await contentPostResp.json();
+  assert.ok(contentResource?.id, "POST /resources(content) 响应缺少 id 字段");
   await page.getByText("审核已通过，短链已生效").waitFor({ timeout: 20_000 });
   await waitForEdgeRedirect(contentSlug, SHORT_HOST, { utm_content: "only-content-val" });
   console.log("场景2 [仅填 term / 仅填 content 模板与短链] PASS");
