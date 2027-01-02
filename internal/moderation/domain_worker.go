@@ -23,6 +23,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
 	"github.com/linketic/linketic/internal/settings"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 // DomainVerifyPayload 对应 outbox 中 topic="domain.verify" 的载荷结构。
@@ -53,6 +54,7 @@ type DomainWorker struct {
 	Cipher           *crypto.Cipher
 	AppOrigin        string
 	WebOrigin        string
+	EnableWebhooks   bool
 	Logger           *slog.Logger
 }
 
@@ -357,6 +359,34 @@ func (w *DomainWorker) HandleVerify(ctx context.Context, rec outbox.Record) erro
 				"version":     newVer,
 			},
 		})
+		if wsID != uuid.Nil {
+			fromUnverified := lockedState == "pending" || lockedState == "failed"
+			toVerified := newState == "verified" || newState == "issuing" || newState == "active"
+			if fromUnverified && toVerified {
+				if err := webhooks.EnqueueEvent(ctx, pgtx, w.EnableWebhooks, wsID, webhooks.EventDomainVerified, webhooks.DomainVerifiedKey(domID, newVer), map[string]any{
+					"event":        webhooks.EventDomainVerified,
+					"workspace_id": wsID.String(),
+					"domain_id":    domID.String(),
+					"hostname":     hostname,
+					"state":        newState,
+					"version":      newVer,
+				}); err != nil {
+					return err
+				}
+			}
+			if lockedState != "active" && newState == "active" {
+				if err := webhooks.EnqueueEvent(ctx, pgtx, w.EnableWebhooks, wsID, webhooks.EventDomainActive, webhooks.DomainActiveKey(domID, newVer), map[string]any{
+					"event":        webhooks.EventDomainActive,
+					"workspace_id": wsID.String(),
+					"domain_id":    domID.String(),
+					"hostname":     hostname,
+					"state":        newState,
+					"version":      newVer,
+				}); err != nil {
+					return err
+				}
+			}
+		}
 		if w.Cipher != nil && (newState == "active" || newState == "failed") {
 			tplKey := "domain_ok"
 			if newState == "failed" {

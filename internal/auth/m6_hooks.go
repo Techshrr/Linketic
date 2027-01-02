@@ -1,22 +1,13 @@
 package auth
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -30,39 +21,38 @@ import (
 	"github.com/linketic/linketic/internal/platform/id"
 	"github.com/linketic/linketic/internal/platform/jsonx"
 	"github.com/linketic/linketic/internal/platform/logx"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 // AllowedWebhookEvents 为工作空间 Webhook 订阅事件白名单（与控制台前端勾选项严格对齐）。
-var AllowedWebhookEvents = map[string]bool{
-	"resource.created": true,
-	"resource.updated": true,
-	"resource.deleted": true,
-	"domain.verified":  true,
-	"domain.active":    true,
-	"file.scanned":     true,
-	"file.rejected":    true,
-}
+var AllowedWebhookEvents = webhooks.AllowedEvents
 
 var (
 	// ErrWebhookDisabled 表示当前环境未启用出站 Webhook 投递（ENABLE_WEBHOOKS=false）。
-	ErrWebhookDisabled = errors.New("webhook_delivery_disabled")
+	ErrWebhookDisabled = webhooks.ErrDisabled
 	// ErrWebhookUnsafeURL 表示目标 Webhook URL 不符合 HTTPS 或防 SSRF 安全策略。
-	ErrWebhookUnsafeURL = errors.New("webhook_unsafe_url")
+	ErrWebhookUnsafeURL = webhooks.ErrUnsafeURL
 )
 
-var (
-	webhookCGNATPrefix = netip.MustParsePrefix("100.64.0.0/10")
-	webhookTestNet1    = netip.MustParsePrefix("192.0.2.0/24")
-	webhookTestNet2    = netip.MustParsePrefix("198.51.100.0/24")
-	webhookTestNet3    = netip.MustParsePrefix("203.0.113.0/24")
-)
+// HookDeliverySummary 对齐 contracts/openapi.yaml HookDeliverySummary（仅含脱敏投递摘要）。
+type HookDeliverySummary struct {
+	EventID    string  `json:"event_id"`
+	Event      string  `json:"event"`
+	Status     string  `json:"status"`
+	HTTPStatus *int    `json:"http_status"`
+	Attempts   int     `json:"attempts"`
+	NextAt     *string `json:"next_at"`
+	FinishedAt *string `json:"finished_at"`
+	CreatedAt  string  `json:"created_at"`
+}
 
 // WebhookDTO 对齐 contracts/openapi.yaml Hook（绝不回显密钥或密文）。
 type WebhookDTO struct {
-	ID     string   `json:"id"`
-	URL    string   `json:"url"`
-	Events []string `json:"events"`
-	Active bool     `json:"active"`
+	ID           string               `json:"id"`
+	URL          string               `json:"url"`
+	Events       []string             `json:"events"`
+	Active       bool                 `json:"active"`
+	LastDelivery *HookDeliverySummary `json:"last_delivery"`
 }
 
 // IssueHookInput 对齐 contracts/openapi.yaml IssueHookInput。
@@ -72,116 +62,35 @@ type IssueHookInput struct {
 }
 
 func webhookAAD(hookID uuid.UUID) []byte {
-	return []byte("webhook:" + hookID.String())
+	return webhooks.AAD(hookID)
 }
 
 // ValidateWebhookURL 严格校验出站 Webhook 地址：仅 HTTPS、禁凭据、禁本地/内网/元数据主机与裸私网 IP。
 func ValidateWebhookURL(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || len(trimmed) > 4096 || strings.ContainsAny(trimmed, " \t\r\n") {
-		return "", fmt.Errorf("%w：回调地址格式无效", ErrWebhookUnsafeURL)
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil {
-		return "", fmt.Errorf("%w：回调地址格式无效", ErrWebhookUnsafeURL)
-	}
-	if !strings.EqualFold(u.Scheme, "https") {
-		return "", fmt.Errorf("%w：回调地址必须使用 HTTPS 协议", ErrWebhookUnsafeURL)
-	}
-	if u.User != nil {
-		return "", fmt.Errorf("%w：回调地址禁止包含用户名或密码", ErrWebhookUnsafeURL)
-	}
-	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
-	if host == "" {
-		return "", fmt.Errorf("%w：回调地址缺少有效主机名", ErrWebhookUnsafeURL)
-	}
-	if isForbiddenWebhookHost(host) {
-		return "", fmt.Errorf("%w：回调地址禁止指向本地、内网或云元数据服务", ErrWebhookUnsafeURL)
-	}
-	if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
-		if isBlockedWebhookIP(addr, false) {
-			return "", fmt.Errorf("%w：回调地址禁止指向私有、回环或保留 IP", ErrWebhookUnsafeURL)
-		}
-	}
-	return u.String(), nil
-}
-
-func isForbiddenWebhookHost(host string) bool {
-	if host == "localhost" ||
-		strings.HasSuffix(host, ".localhost") ||
-		strings.HasSuffix(host, ".local") ||
-		strings.HasSuffix(host, ".internal") ||
-		strings.HasSuffix(host, ".home.arpa") ||
-		host == "metadata.google.internal" ||
-		host == "metadata" {
-		return true
-	}
-	return false
-}
-
-// isBlockedWebhookIP 校验目标 IP 是否属于回环、内网、链路本地、云元数据或保留地址。
-// allowTestNet 仅用于单测本地可控回环之外的逻辑验证，生产出站始终为 false。
-func isBlockedWebhookIP(addr netip.Addr, allowTestNet bool) bool {
-	addr = addr.Unmap()
-	if !addr.IsValid() {
-		return true
-	}
-	if addr.IsLoopback() ||
-		addr.IsPrivate() ||
-		addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() ||
-		addr.IsMulticast() ||
-		addr.IsUnspecified() ||
-		addr.IsInterfaceLocalMulticast() {
-		return true
-	}
-	if webhookCGNATPrefix.Contains(addr) {
-		return true
-	}
-	if addr.Is4() {
-		b := addr.As4()
-		// 0.0.0.0/8, 240.0.0.0/4, 198.18.0.0/15（基准测试网）
-		if b[0] == 0 || b[0] >= 240 || (b[0] == 198 && (b[1] == 18 || b[1] == 19)) {
-			return true
-		}
-		if !allowTestNet && (webhookTestNet1.Contains(addr) || webhookTestNet2.Contains(addr) || webhookTestNet3.Contains(addr)) {
-			return true
-		}
-	}
-	return false
+	return webhooks.ValidateURL(raw)
 }
 
 // ValidateWebhookEvents 校验并去重 Webhook 事件白名单。
 func ValidateWebhookEvents(raw []string) ([]string, error) {
-	if len(raw) == 0 {
-		return nil, errors.New("请至少选择一个订阅事件。")
-	}
-	if len(raw) > 100 {
-		return nil, errors.New("单次订阅事件数量超出上限。")
-	}
-	out := make([]string, 0, len(raw))
-	seen := make(map[string]struct{}, len(raw))
-	for _, ev := range raw {
-		e := strings.TrimSpace(ev)
-		if !AllowedWebhookEvents[e] {
-			return nil, fmt.Errorf("不支持的订阅事件：%s", e)
-		}
-		if _, dup := seen[e]; dup {
-			continue
-		}
-		seen[e] = struct{}{}
-		out = append(out, e)
-	}
-	return out, nil
+	return webhooks.ValidateEvents(raw)
 }
 
 // ComputeWebhookSignature 生成标准 HMAC-SHA256 签名头（t=<unix>,v1=<hex>）。
 func ComputeWebhookSignature(secret string, timestamp int64, body []byte) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(strconv.FormatInt(timestamp, 10)))
-	mac.Write([]byte("."))
-	mac.Write(body)
-	return fmt.Sprintf("t=%d,v1=%s", timestamp, hex.EncodeToString(mac.Sum(nil)))
+	return webhooks.ComputeSignature(secret, timestamp, body)
+}
+
+func mapHookDeliveryStatus(lastErrorCode string, attempts int, httpStatus *int, finishedAt *time.Time) string {
+	if lastErrorCode == webhooks.ErrDisabled.Error() && attempts == 0 {
+		return "suppressed"
+	}
+	if finishedAt != nil && httpStatus != nil && *httpStatus >= 200 && *httpStatus < 300 {
+		return "delivered"
+	}
+	if finishedAt != nil {
+		return "failed"
+	}
+	return "retrying"
 }
 
 func parseHookListParams(r *http.Request) (limit int, afterID *uuid.UUID, err error) {
@@ -251,18 +160,50 @@ func (s *Service) HandleListHooks(w http.ResponseWriter, r *http.Request) {
 	var rows pgx.Rows
 	if afterID != nil {
 		rows, err = s.Pool.Query(r.Context(), `
-			SELECT id, url, events, active
-			FROM webhook_endpoints
-			WHERE workspace_id = $1 AND active = true AND id < $2
-			ORDER BY id DESC
+			SELECT e.id, e.url, e.events, e.active,
+			       ld.event_id, ld.event_name, ld.attempts, ld.http_status, ld.next_at, ld.finished_at, ld.created_at, ld.last_error_code
+			FROM webhook_endpoints e
+			LEFT JOIN LATERAL (
+				SELECT d.event_id,
+				       COALESCE(o.payload->>'event', '') AS event_name,
+				       d.attempts,
+				       d.http_status,
+				       d.next_at,
+				       d.finished_at,
+				       o.created_at,
+				       COALESCE(o.last_error_code, '') AS last_error_code
+				FROM deliveries d
+				JOIN outbox o ON o.id = d.event_id
+				WHERE d.endpoint_id = e.id
+				ORDER BY o.created_at DESC, d.event_id DESC
+				LIMIT 1
+			) ld ON true
+			WHERE e.workspace_id = $1 AND e.active = true AND e.id < $2
+			ORDER BY e.id DESC
 			LIMIT $3
 		`, wid, *afterID, limit+1)
 	} else {
 		rows, err = s.Pool.Query(r.Context(), `
-			SELECT id, url, events, active
-			FROM webhook_endpoints
-			WHERE workspace_id = $1 AND active = true
-			ORDER BY id DESC
+			SELECT e.id, e.url, e.events, e.active,
+			       ld.event_id, ld.event_name, ld.attempts, ld.http_status, ld.next_at, ld.finished_at, ld.created_at, ld.last_error_code
+			FROM webhook_endpoints e
+			LEFT JOIN LATERAL (
+				SELECT d.event_id,
+				       COALESCE(o.payload->>'event', '') AS event_name,
+				       d.attempts,
+				       d.http_status,
+				       d.next_at,
+				       d.finished_at,
+				       o.created_at,
+				       COALESCE(o.last_error_code, '') AS last_error_code
+				FROM deliveries d
+				JOIN outbox o ON o.id = d.event_id
+				WHERE d.endpoint_id = e.id
+				ORDER BY o.created_at DESC, d.event_id DESC
+				LIMIT 1
+			) ld ON true
+			WHERE e.workspace_id = $1 AND e.active = true
+			ORDER BY e.id DESC
 			LIMIT $2
 		`, wid, limit+1)
 	}
@@ -278,18 +219,67 @@ func (s *Service) HandleListHooks(w http.ResponseWriter, r *http.Request) {
 		var hookURL string
 		var events []string
 		var active bool
-		if scanErr := rows.Scan(&hid, &hookURL, &events, &active); scanErr != nil {
+		var (
+			ldEventID    *uuid.UUID
+			ldEventName  *string
+			ldAttempts   *int
+			ldHTTPStatus *int
+			ldNextAt     *time.Time
+			ldFinishedAt *time.Time
+			ldCreatedAt  *time.Time
+			ldErrCode    *string
+		)
+		if scanErr := rows.Scan(
+			&hid, &hookURL, &events, &active,
+			&ldEventID, &ldEventName, &ldAttempts, &ldHTTPStatus, &ldNextAt, &ldFinishedAt, &ldCreatedAt, &ldErrCode,
+		); scanErr != nil {
 			httpapi.WriteInternal(w, r)
 			return
 		}
 		if events == nil {
 			events = []string{}
 		}
+		var lastDelivery *HookDeliverySummary
+		if ldEventID != nil && ldCreatedAt != nil {
+			evName := ""
+			if ldEventName != nil {
+				evName = strings.TrimSpace(*ldEventName)
+			}
+			attempts := 0
+			if ldAttempts != nil {
+				attempts = *ldAttempts
+			}
+			errCode := ""
+			if ldErrCode != nil {
+				errCode = strings.TrimSpace(*ldErrCode)
+			}
+			var nextAtStr *string
+			if ldNextAt != nil {
+				s := ldNextAt.UTC().Format(time.RFC3339)
+				nextAtStr = &s
+			}
+			var finAtStr *string
+			if ldFinishedAt != nil {
+				s := ldFinishedAt.UTC().Format(time.RFC3339)
+				finAtStr = &s
+			}
+			lastDelivery = &HookDeliverySummary{
+				EventID:    ldEventID.String(),
+				Event:      evName,
+				Status:     mapHookDeliveryStatus(errCode, attempts, ldHTTPStatus, ldFinishedAt),
+				HTTPStatus: ldHTTPStatus,
+				Attempts:   attempts,
+				NextAt:     nextAtStr,
+				FinishedAt: finAtStr,
+				CreatedAt:  ldCreatedAt.UTC().Format(time.RFC3339),
+			}
+		}
 		items = append(items, WebhookDTO{
-			ID:     hid.String(),
-			URL:    hookURL,
-			Events: events,
-			Active: active,
+			ID:           hid.String(),
+			URL:          hookURL,
+			Events:       events,
+			Active:       active,
+			LastDelivery: lastDelivery,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -303,8 +293,9 @@ func (s *Service) HandleListHooks(w http.ResponseWriter, r *http.Request) {
 		nextCursor = base64.RawURLEncoding.EncodeToString([]byte(lastID))
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"items":       items,
-		"next_cursor": nextCursor,
+		"items":            items,
+		"next_cursor":      nextCursor,
+		"delivery_enabled": s.Config.EnableWebhooks,
 	})
 }
 
@@ -457,50 +448,11 @@ func (s *Service) HandleDeleteHook(w http.ResponseWriter, r *http.Request) {
 }
 
 // WebhookDeliveryRequest 描述单次出站 Webhook 签名投递请求。
-type WebhookDeliveryRequest struct {
-	EndpointID uuid.UUID
-	EventID    uuid.UUID
-	EventName  string
-	TargetURL  string
-	Secret     string
-	Payload    []byte
-	Now        time.Time
-}
+type WebhookDeliveryRequest = webhooks.DeliveryRequest
 
 // NewSafeWebhookHTTPClient 返回带连接级防 SSRF 与禁重定向保护的出站 HTTP 客户端。
 func NewSafeWebhookHTTPClient(timeout time.Duration) *http.Client {
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
-	dialer := &net.Dialer{
-		Timeout:   timeout,
-		KeepAlive: 0,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return ErrWebhookUnsafeURL
-			}
-			addr, err := netip.ParseAddr(host)
-			if err != nil || isBlockedWebhookIP(addr, false) {
-				return ErrWebhookUnsafeURL
-			}
-			return nil
-		},
-	}
-	transport := &http.Transport{
-		DialContext:           dialer.DialContext,
-		DisableKeepAlives:     true,
-		TLSHandshakeTimeout:   timeout,
-		ResponseHeaderTimeout: timeout,
-		ForceAttemptHTTP2:     true,
-	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: transport,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return webhooks.NewSafeHTTPClient(timeout)
 }
 
 // DeliverWebhook 受 Config.EnableWebhooks 门禁控制的 HMAC-SHA256 签名出站投递核心函数。
@@ -509,51 +461,42 @@ func (s *Service) DeliverWebhook(ctx context.Context, client *http.Client, req W
 	if !s.Config.EnableWebhooks {
 		return 0, ErrWebhookDisabled
 	}
-	return deliverWebhookSigned(ctx, client, req, false)
+	return webhooks.DeliverSigned(ctx, client, req)
 }
 
 func deliverWebhookSigned(ctx context.Context, client *http.Client, req WebhookDeliveryRequest, skipSSRFValidation bool) (int, error) {
+	if !skipSSRFValidation {
+		return webhooks.DeliverSigned(ctx, client, req)
+	}
+	// 仅兼容既有单元测试使用本地 httptest.NewServer 校验签名头格式；生产路径始终经 DeliverWebhook 强制校验。
 	if !AllowedWebhookEvents[strings.TrimSpace(req.EventName)] {
 		return 0, fmt.Errorf("不支持的出站事件：%s", req.EventName)
 	}
-	target := strings.TrimSpace(req.TargetURL)
-	if !skipSSRFValidation {
-		validated, err := ValidateWebhookURL(target)
-		if err != nil {
-			return 0, err
-		}
-		target = validated
-	}
 	if strings.TrimSpace(req.Secret) == "" {
 		return 0, errors.New("缺少 Webhook 签名密钥")
-	}
-	if client == nil {
-		client = NewSafeWebhookHTTPClient(5 * time.Second)
 	}
 	now := req.Now.UTC()
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
 	sig := ComputeWebhookSignature(req.Secret, now.Unix(), req.Payload)
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(req.Payload))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSpace(req.TargetURL), strings.NewReader(string(req.Payload)))
 	if err != nil {
 		return 0, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json; charset=utf-8")
 	httpReq.Header.Set("User-Agent", "Linketic-Webhook/1.0")
-	httpReq.Header.Set("X-Linketic-Event", req.EventName)
+	httpReq.Header.Set("X-Linketic-Event", strings.TrimSpace(req.EventName))
 	httpReq.Header.Set("X-Linketic-Delivery", req.EventID.String())
 	httpReq.Header.Set("X-Linketic-Timestamp", strconv.FormatInt(now.Unix(), 10))
 	httpReq.Header.Set("X-Linketic-Signature", sig)
-
+	if client == nil {
+		client = NewSafeWebhookHTTPClient(5 * time.Second)
+	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return 0, err
 	}
-	defer func() {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		_ = resp.Body.Close()
-	}()
+	defer func() { _ = resp.Body.Close() }()
 	return resp.StatusCode, nil
 }

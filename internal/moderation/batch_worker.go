@@ -17,6 +17,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 const maxBatchResources = 100
@@ -41,9 +42,10 @@ type BatchSummary struct {
 
 // BatchWorker 执行异步批量暂停/恢复/删除任务（每批 ≤100 项）。
 type BatchWorker struct {
-	Pool   *pgxpool.Pool
-	Redis  *goredis.Client
-	Logger *slog.Logger
+	Pool           *pgxpool.Pool
+	Redis          *goredis.Client
+	EnableWebhooks bool
+	Logger         *slog.Logger
 }
 
 // HandleOutbox 处理单条 resources.batch 事件。
@@ -207,14 +209,14 @@ func (w *BatchWorker) applyOne(ctx context.Context, wsID, resID uuid.UUID, actor
 			return errors.New("workspace_unavailable")
 		}
 
-		var curState, curReview string
+		var curKind, curState, curReview string
 		var curPolicyVer int64
 		var createdBy uuid.UUID
 		err := pgtx.QueryRow(ctx, `
-			SELECT state, review, policy_version, created_by
+			SELECT kind, state, review, policy_version, created_by
 			FROM resources
 			WHERE id = $1 AND workspace_id = $2
-		`, resID, wsID).Scan(&curState, &curReview, &curPolicyVer, &createdBy)
+		`, resID, wsID).Scan(&curKind, &curState, &curReview, &curPolicyVer, &createdBy)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				outcome = "skipped"
@@ -310,6 +312,23 @@ func (w *BatchWorker) applyOne(ctx context.Context, wsID, resID uuid.UUID, actor
 				"policy_version": newPolicyVer,
 			},
 		})
+		whEvent := webhooks.EventResourceUpdated
+		whKey := webhooks.ResourceUpdatedPolicyKey(resID, newPolicyVer)
+		if action == "delete" {
+			whEvent = webhooks.EventResourceDeleted
+			whKey = webhooks.ResourceDeletedKey(resID, newPolicyVer)
+		}
+		if err := webhooks.EnqueueEvent(ctx, pgtx, w.EnableWebhooks, wsID, whEvent, whKey, map[string]any{
+			"event":          whEvent,
+			"workspace_id":   wsID.String(),
+			"resource_id":    resID.String(),
+			"resource_type":  curKind,
+			"status":         newState,
+			"review":         curReview,
+			"policy_version": newPolicyVer,
+		}); err != nil {
+			return err
+		}
 		outcome = "succeeded"
 		return nil
 	})

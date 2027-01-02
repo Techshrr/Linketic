@@ -35,6 +35,7 @@ type Record struct {
 	BusinessKey string
 	Payload     json.RawMessage
 	Attempts    int
+	CreatedAt   time.Time
 }
 
 // EnqueueWithInserted 幂等插入 outbox 记录，并返回本次是否真实新增行（inserted=false 表示命中 topic+business_key 去重）。
@@ -74,6 +75,23 @@ func Enqueue(ctx context.Context, q Execer, ev Event) (uuid.UUID, error) {
 
 // ClaimBatch 使用 FOR UPDATE SKIP LOCKED 短租约抢占一批可执行事件。
 func ClaimBatch(ctx context.Context, tx pgx.Tx, limit int, lease time.Duration) ([]Record, error) {
+	return claimBatchFiltered(ctx, tx, nil, nil, limit, lease)
+}
+
+// ClaimBatchExcludingTopics 抢占不属于 excludeTopics 的可执行事件，用于将慢通道与核心通道隔离。
+func ClaimBatchExcludingTopics(ctx context.Context, tx pgx.Tx, excludeTopics []string, limit int, lease time.Duration) ([]Record, error) {
+	return claimBatchFiltered(ctx, tx, nil, excludeTopics, limit, lease)
+}
+
+// ClaimBatchForTopics 仅抢占属于 includeTopics 的可执行事件，供独立消费循环使用。
+func ClaimBatchForTopics(ctx context.Context, tx pgx.Tx, includeTopics []string, limit int, lease time.Duration) ([]Record, error) {
+	if len(includeTopics) == 0 {
+		return nil, nil
+	}
+	return claimBatchFiltered(ctx, tx, includeTopics, nil, limit, lease)
+}
+
+func claimBatchFiltered(ctx context.Context, tx pgx.Tx, includeTopics, excludeTopics []string, limit int, lease time.Duration) ([]Record, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -81,24 +99,72 @@ func ClaimBatch(ctx context.Context, tx pgx.Tx, limit int, lease time.Duration) 
 		lease = 30 * time.Second
 	}
 	leaseUntil := time.Now().UTC().Add(lease)
-	rows, err := tx.Query(ctx, `
-		WITH cte AS (
-			SELECT id
-			FROM outbox
-			WHERE finished_at IS NULL
-			  AND available_at <= now()
-			  AND (lease_until IS NULL OR lease_until < now())
-			ORDER BY available_at, id
-			LIMIT $1
-			FOR UPDATE SKIP LOCKED
-		)
-		UPDATE outbox o
-		SET lease_until = $2,
-		    attempts = o.attempts + 1
-		FROM cte
-		WHERE o.id = cte.id
-		RETURNING o.id, o.workspace_id, o.topic, o.business_key, o.payload, o.attempts
-	`, limit, leaseUntil)
+
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	switch {
+	case len(includeTopics) > 0:
+		rows, err = tx.Query(ctx, `
+			WITH cte AS (
+				SELECT id
+				FROM outbox
+				WHERE finished_at IS NULL
+				  AND available_at <= now()
+				  AND (lease_until IS NULL OR lease_until < now())
+				  AND topic = ANY($3)
+				ORDER BY available_at, id
+				LIMIT $1
+				FOR UPDATE SKIP LOCKED
+			)
+			UPDATE outbox o
+			SET lease_until = $2,
+			    attempts = o.attempts + 1
+			FROM cte
+			WHERE o.id = cte.id
+			RETURNING o.id, o.workspace_id, o.topic, o.business_key, o.payload, o.attempts, o.created_at
+		`, limit, leaseUntil, includeTopics)
+	case len(excludeTopics) > 0:
+		rows, err = tx.Query(ctx, `
+			WITH cte AS (
+				SELECT id
+				FROM outbox
+				WHERE finished_at IS NULL
+				  AND available_at <= now()
+				  AND (lease_until IS NULL OR lease_until < now())
+				  AND NOT (topic = ANY($3))
+				ORDER BY available_at, id
+				LIMIT $1
+				FOR UPDATE SKIP LOCKED
+			)
+			UPDATE outbox o
+			SET lease_until = $2,
+			    attempts = o.attempts + 1
+			FROM cte
+			WHERE o.id = cte.id
+			RETURNING o.id, o.workspace_id, o.topic, o.business_key, o.payload, o.attempts, o.created_at
+		`, limit, leaseUntil, excludeTopics)
+	default:
+		rows, err = tx.Query(ctx, `
+			WITH cte AS (
+				SELECT id
+				FROM outbox
+				WHERE finished_at IS NULL
+				  AND available_at <= now()
+				  AND (lease_until IS NULL OR lease_until < now())
+				ORDER BY available_at, id
+				LIMIT $1
+				FOR UPDATE SKIP LOCKED
+			)
+			UPDATE outbox o
+			SET lease_until = $2,
+			    attempts = o.attempts + 1
+			FROM cte
+			WHERE o.id = cte.id
+			RETURNING o.id, o.workspace_id, o.topic, o.business_key, o.payload, o.attempts, o.created_at
+		`, limit, leaseUntil)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("抢占 outbox 失败: %w", err)
 	}
@@ -107,7 +173,7 @@ func ClaimBatch(ctx context.Context, tx pgx.Tx, limit int, lease time.Duration) 
 	var out []Record
 	for rows.Next() {
 		var r Record
-		if err := rows.Scan(&r.ID, &r.WorkspaceID, &r.Topic, &r.BusinessKey, &r.Payload, &r.Attempts); err != nil {
+		if err := rows.Scan(&r.ID, &r.WorkspaceID, &r.Topic, &r.BusinessKey, &r.Payload, &r.Attempts, &r.CreatedAt); err != nil {
 			return nil, fmt.Errorf("读取 outbox 记录失败: %w", err)
 		}
 		out = append(out, r)

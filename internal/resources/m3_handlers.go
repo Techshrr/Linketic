@@ -24,6 +24,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/password"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 // hashAccessPassword 复用平台层统一 6–128 Unicode 字符 Argon2id PHC 实现（与 edge-router Verify 兼容）。
@@ -533,11 +534,12 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var createdBy uuid.UUID
+		var kind string
 		var curVer, policyVer int64
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT created_by, version, policy_version FROM resources
+			SELECT created_by, kind, version, policy_version FROM resources
 			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
-		`, resID, wid).Scan(&createdBy, &curVer, &policyVer); err != nil {
+		`, resID, wid).Scan(&createdBy, &kind, &curVer, &policyVer); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errNotFound
 			}
@@ -549,6 +551,7 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		if curVer != expectedVer {
 			return errVersionConflict
 		}
+		newVer := curVer + 1
 		newPolicyVer := policyVer + 1
 		if _, err := pgtx.Exec(r.Context(), `
 			UPDATE resources
@@ -566,11 +569,21 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) {
 		`, resID, newPolicyVer); err != nil {
 			return err
 		}
-		_, err := audit.Record(r.Context(), pgtx, audit.Entry{
+		if _, err := audit.Record(r.Context(), pgtx, audit.Entry{
 			WorkspaceID: &wid, ActorKind: "user", ActorID: &p.UserID,
 			Event: "resource.deleted", ObjectKind: "resource", ObjectID: &resID, RequestID: reqID,
+		}); err != nil {
+			return err
+		}
+		return s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceDeleted, webhooks.ResourceDeletedKey(resID, newPolicyVer), map[string]any{
+			"event":          webhooks.EventResourceDeleted,
+			"workspace_id":   wid.String(),
+			"resource_id":    resID.String(),
+			"resource_type":  kind,
+			"status":         "deleted",
+			"version":        newVer,
+			"policy_version": newPolicyVer,
 		})
-		return err
 	})
 	if txErr != nil {
 		switch {
@@ -665,6 +678,7 @@ func (s *Service) HandleRestore(w http.ResponseWriter, r *http.Request) {
 				return errFileUnavailable
 			}
 		}
+		newVer := curVer + 1
 		newPolicyVer := policyVer + 1
 		if _, err := pgtx.Exec(r.Context(), `
 			UPDATE resources
@@ -673,12 +687,22 @@ func (s *Service) HandleRestore(w http.ResponseWriter, r *http.Request) {
 		`, resID, wid, newPolicyVer); err != nil {
 			return err
 		}
-		_, err := pgtx.Exec(r.Context(), `
+		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO edge_changes (entity, entity_id, version, effect)
 			VALUES ('resource', $1, $2, 'invalidate')
 			ON CONFLICT (entity, entity_id, version) DO NOTHING
-		`, resID, newPolicyVer)
-		return err
+		`, resID, newPolicyVer); err != nil {
+			return err
+		}
+		return s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceUpdated, webhooks.ResourceUpdatedPolicyKey(resID, newPolicyVer), map[string]any{
+			"event":          webhooks.EventResourceUpdated,
+			"workspace_id":   wid.String(),
+			"resource_id":    resID.String(),
+			"resource_type":  kind,
+			"status":         "paused",
+			"version":        newVer,
+			"policy_version": newPolicyVer,
+		})
 	})
 	if txErr != nil {
 		switch {
@@ -791,12 +815,12 @@ func (s *Service) HandleChangeAddress(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		var createdBy uuid.UUID
-		var resKind string
+		var resKind, curState, curReview string
 		var curVer, policyVer int64
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT created_by, kind, version, policy_version FROM resources
+			SELECT created_by, kind, state, review, version, policy_version FROM resources
 			WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
-		`, resID, wid).Scan(&createdBy, &resKind, &curVer, &policyVer); err != nil {
+		`, resID, wid).Scan(&createdBy, &resKind, &curState, &curReview, &curVer, &policyVer); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errNotFound
 			}
@@ -853,16 +877,29 @@ func (s *Service) HandleChangeAddress(w http.ResponseWriter, r *http.Request) {
 			}
 			return err
 		}
+		newVer := curVer + 1
 		newPolicyVer := policyVer + 1
 		if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET version = version + 1, policy_version = $2, updated_at = now() WHERE id = $1`, resID, newPolicyVer); err != nil {
 			return err
 		}
-		_, err := pgtx.Exec(r.Context(), `
+		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO edge_changes (entity, entity_id, version, effect)
 			VALUES ('resource', $1, $2, 'invalidate')
 			ON CONFLICT (entity, entity_id, version) DO NOTHING
-		`, resID, newPolicyVer)
-		return err
+		`, resID, newPolicyVer); err != nil {
+			return err
+		}
+		return s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceUpdated, webhooks.ResourceUpdatedPolicyKey(resID, newPolicyVer), map[string]any{
+			"event":          webhooks.EventResourceUpdated,
+			"workspace_id":   wid.String(),
+			"resource_id":    resID.String(),
+			"resource_type":  resKind,
+			"status":         curState,
+			"review":         curReview,
+			"version":        newVer,
+			"policy_version": newPolicyVer,
+			"slug":           newSlug,
+		})
 	})
 	if txErr != nil {
 		switch {
@@ -1067,12 +1104,23 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 			if curState == "active" && curReview == "approved" {
 				effect = "upsert"
 			}
-			_, err := pgtx.Exec(r.Context(), `
+			if _, err := pgtx.Exec(r.Context(), `
 				INSERT INTO edge_changes (entity, entity_id, version, effect)
 				VALUES ('resource', $1, $2, $3)
 				ON CONFLICT (entity, entity_id, version) DO NOTHING
-			`, resID, newPolicyVer, effect)
-			return err
+			`, resID, newPolicyVer, effect); err != nil {
+				return err
+			}
+			return s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceUpdated, webhooks.ResourceUpdatedKey(resID, newVer), map[string]any{
+				"event":          webhooks.EventResourceUpdated,
+				"workspace_id":   wid.String(),
+				"resource_id":    resID.String(),
+				"resource_type":  kind,
+				"status":         curState,
+				"review":         curReview,
+				"version":        newVer,
+				"policy_version": newPolicyVer,
+			})
 		}
 		// url 资源恢复需重新进入 draft + pending + resource.scan 审核
 		if _, err := pgtx.Exec(r.Context(), `
@@ -1085,22 +1133,37 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = saveRevision(r.Context(), pgtx, resID, newVer, p.UserID, "pending", snap.Title, snap.TargetURL, routing)
 		if snap.TargetURL != nil {
+			scanPayload := map[string]any{
+				"resource_id": resID.String(), "workspace_id": wid.String(), "version": newVer,
+				"target_url": *snap.TargetURL, "created_by": p.UserID.String(), "rescan": true,
+			}
+			if extra := dedupExtraTargetURLs(*snap.TargetURL, extractRoutingTargetURLs(routing)); len(extra) > 0 {
+				scanPayload["extra_target_urls"] = extra
+			}
 			if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
 				WorkspaceID: &wid, Topic: "resource.scan", BusinessKey: fmt.Sprintf("%s:v%d", resID.String(), newVer),
-				Payload: map[string]any{
-					"resource_id": resID.String(), "workspace_id": wid.String(), "version": newVer,
-					"target_url": *snap.TargetURL, "created_by": p.UserID.String(), "rescan": true,
-				},
+				Payload: scanPayload,
 			}); err != nil {
 				return err
 			}
 		}
-		_, err := pgtx.Exec(r.Context(), `
+		if _, err := pgtx.Exec(r.Context(), `
 			INSERT INTO edge_changes (entity, entity_id, version, effect)
 			VALUES ('resource', $1, $2, 'invalidate')
 			ON CONFLICT (entity, entity_id, version) DO NOTHING
-		`, resID, newPolicyVer)
-		return err
+		`, resID, newPolicyVer); err != nil {
+			return err
+		}
+		return s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceUpdated, webhooks.ResourceUpdatedKey(resID, newVer), map[string]any{
+			"event":          webhooks.EventResourceUpdated,
+			"workspace_id":   wid.String(),
+			"resource_id":    resID.String(),
+			"resource_type":  kind,
+			"status":         "draft",
+			"review":         "pending",
+			"version":        newVer,
+			"policy_version": newPolicyVer,
+		})
 	})
 	if txErr != nil {
 		switch {
@@ -1174,7 +1237,15 @@ func (s *Service) HandlePreview(w http.ResponseWriter, r *http.Request) {
 	// ENG-P1-08：viewer 与非创建者 member 严禁通过预览接口窥探原始 target_url
 	canSeeTarget := role == "owner" || role == "admin" || (role == "member" && createdBy == p.UserID)
 	if canSeeTarget && detail.EffectiveStatus == "active" && detail.TargetURL != nil {
-		out["url"] = *detail.TargetURL
+		if detail.ResourceType == "url" {
+			var parsed RoutingRulesPayload
+			if len(detail.RoutingRules) > 0 {
+				_ = json.Unmarshal(detail.RoutingRules, &parsed)
+			}
+			out["url"] = MergeUTM(*detail.TargetURL, parsed.UTM)
+		} else {
+			out["url"] = *detail.TargetURL
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }

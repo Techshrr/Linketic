@@ -28,6 +28,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/settings"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 // MaxTextRunes / MaxTextBytes 限制文本资源正文长度（docs/11-text.md）。
@@ -290,6 +291,20 @@ func (s *Service) handleCreateFile(w http.ResponseWriter, r *http.Request, rawBo
 				RequestID: logx.RequestIDFromContext(r.Context()),
 				Facts:     map[string]any{"file_id": fileID.String(), "slug": chosenSlug},
 			})
+			if err := s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceCreated, webhooks.ResourceCreatedKey(resID), map[string]any{
+				"event":         webhooks.EventResourceCreated,
+				"workspace_id":  wid.String(),
+				"resource_id":   resID.String(),
+				"resource_type": "file",
+				"file_id":       fileID.String(),
+				"status":        "active",
+				"review":        "approved",
+				"version":       1,
+				"slug":          chosenSlug,
+				"occurred_at":   createdAt.UTC().Format(time.RFC3339),
+			}); err != nil {
+				return err
+			}
 
 			fidStr := fileID.String()
 			_ = fidStr
@@ -574,6 +589,19 @@ func (s *Service) handleCreateText(w http.ResponseWriter, r *http.Request, rawBo
 				RequestID: logx.RequestIDFromContext(r.Context()),
 				Facts:     map[string]any{"format": tp.Format, "burn": tp.Burn},
 			})
+			if err := s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceCreated, webhooks.ResourceCreatedKey(resID), map[string]any{
+				"event":         webhooks.EventResourceCreated,
+				"workspace_id":  wid.String(),
+				"resource_id":   resID.String(),
+				"resource_type": "text",
+				"status":        "active",
+				"review":        "approved",
+				"version":       1,
+				"slug":          chosenSlug,
+				"occurred_at":   createdAt.UTC().Format(time.RFC3339),
+			}); err != nil {
+				return err
+			}
 
 			eff := "active"
 			if accessHash != nil {

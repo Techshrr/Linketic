@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import {
   Alert,
@@ -31,6 +31,14 @@ import {
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime } from "../lib/resourceStatus";
+import {
+  flattenPagesById,
+  formatHookDeliverySummary,
+  formatLoadedCountLabel,
+  getGlobalDeliveryBannerMeta,
+  getGlobalDeliveryEnabled,
+  getHookEndpointStatusMeta,
+} from "../lib/utmAndHooks";
 
 const SCOPE_OPTIONS = [
   { key: "resources.read", name: "读取资源", desc: "查看短链、文件与文本资源列表及详情" },
@@ -119,11 +127,30 @@ export function DevelopersPage() {
     enabled: Boolean(user && wid && isOwner),
   });
 
-  const hooksQuery = useQuery({
+  const hooksQuery = useInfiniteQuery({
     queryKey: [...basePrefix, "hooks"],
-    queryFn: ({ signal }) => listHooks(wid as string, { limit: 50 }, signal),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      listHooks(wid as string, { cursor: pageParam, limit: 50 }, signal),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
     enabled: Boolean(user && wid && isOwner),
   });
+
+  const keys = keysQuery.data ?? [];
+  const hooks = useMemo(
+    () => flattenPagesById(hooksQuery.data?.pages),
+    [hooksQuery.data?.pages],
+  );
+  const deliveryEnabled = useMemo(
+    () => getGlobalDeliveryEnabled(hooksQuery.data?.pages),
+    [hooksQuery.data?.pages],
+  );
+  const deliveryBanner = getGlobalDeliveryBannerMeta(deliveryEnabled);
+  const hooksCountLabel = formatLoadedCountLabel(
+    hooks.length,
+    "个",
+    Boolean(hooksQuery.hasNextPage),
+  );
 
   const runWithStepUp = async (fn: () => Promise<void>) => {
     setMsg(null);
@@ -239,8 +266,6 @@ export function DevelopersPage() {
     });
   };
 
-  const keys = keysQuery.data ?? [];
-  const hooks = hooksQuery.data?.items ?? [];
   const sampleCurl = `curl -sS "https://<您的服务域名>/api/v1/workspaces/${wid}/resources?limit=20" \\\n  -H "Authorization: Bearer <您的 API 密钥>" \\\n  -H "Accept: application/json"`;
   const sampleResponseJson = JSON.stringify(
     {
@@ -493,9 +518,17 @@ export function DevelopersPage() {
                   <p className="dash-split-desc">
                     仅支持公网 HTTPS 地址（禁止私网、回环与元数据地址）；投递请求附带签名密钥生成的校验头，停用后立即停止发送。
                   </p>
-                  <p className="lk-tabular text-xs text-[var(--muted)]">已启用：{hooks.length} 个</p>
+                  {!hooksQuery.isLoading && (!hooksQuery.isError || hooks.length > 0) ? (
+                    <p className="lk-tabular text-xs text-[var(--muted)]">{hooksCountLabel}</p>
+                  ) : null}
                 </div>
                 <div className="dash-split-body space-y-6">
+                  {!hooksQuery.isLoading && (!hooksQuery.isError || hooks.length > 0) ? (
+                    <Alert tone={deliveryBanner.tone} title={deliveryBanner.title}>
+                      {deliveryBanner.description}
+                    </Alert>
+                  ) : null}
+
                   <form className="space-y-4" onSubmit={handleIssueHook} noValidate>
                     <Field label="HTTPS 回调地址" required help="例如：https://hooks.example.com/linketic">
                       {(props) => (
@@ -552,8 +585,13 @@ export function DevelopersPage() {
                   </form>
 
                   <div className="space-y-3 border-t border-[var(--line)] pt-5">
-                    <h3 className="text-sm font-semibold text-[var(--fg)]">已启用的回调端点</h3>
-                    {hooksQuery.isError ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-[var(--fg)]">已加载的回调端点</h3>
+                      {!hooksQuery.isLoading && (!hooksQuery.isError || hooks.length > 0) ? (
+                        <span className="lk-tabular text-xs text-[var(--muted)]">{hooksCountLabel}</span>
+                      ) : null}
+                    </div>
+                    {hooksQuery.isError && hooks.length === 0 ? (
                       <div className="py-4">
                         <EmptyState
                           kind="error"
@@ -573,43 +611,102 @@ export function DevelopersPage() {
                         暂未配置出站通知回调端点。
                       </div>
                     ) : (
-                      <ul className="dash-ledger divide-y divide-[var(--line)]">
-                        {hooks.map((h) => (
-                          <li
-                            key={h.id}
-                            className="dash-list-row flex flex-wrap items-start justify-between gap-4 px-1 py-4"
-                          >
-                            <div className="min-w-0 flex-1 space-y-2">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <code className="lk-mono break-all text-sm font-medium text-[var(--fg)]">
-                                  {h.url}
-                                </code>
-                                <StatusBadge
-                                  tone={h.active ? "ok" : "neutral"}
-                                  icon={h.active ? "ok" : "paused"}
-                                  label={h.active ? "已启用" : "已停用"}
-                                />
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {h.events.map((ev) => (
-                                  <span key={ev} title={ev}>
-                                    <StatusBadge tone="neutral" dot={false} label={formatWebhookEventName(ev)} />
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                            <div className="shrink-0">
-                              <Button
-                                variant="danger-ghost"
-                                size="sm"
-                                onClick={() => setRevokeHookTarget(h)}
+                      <div className="space-y-3">
+                        <ul className="dash-ledger divide-y divide-[var(--line)]">
+                          {hooks.map((h) => {
+                            const statusMeta = getHookEndpointStatusMeta(h.active, deliveryEnabled);
+                            const lastDeliveryMeta = formatHookDeliverySummary(
+                              h.last_delivery,
+                              formatWebhookEventName,
+                              formatDateTime,
+                            );
+                            return (
+                              <li
+                                key={h.id}
+                                className="dash-list-row flex flex-wrap items-start justify-between gap-4 px-1 py-4"
                               >
-                                停用
+                                <div className="min-w-0 flex-1 space-y-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <code className="lk-mono break-all text-sm font-medium text-[var(--fg)]">
+                                      {h.url}
+                                    </code>
+                                    <StatusBadge
+                                      tone={statusMeta.tone}
+                                      icon={statusMeta.icon}
+                                      label={statusMeta.label}
+                                    />
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {h.events.map((ev) => (
+                                      <span key={ev} title={ev}>
+                                        <StatusBadge tone="neutral" dot={false} label={formatWebhookEventName(ev)} />
+                                      </span>
+                                    ))}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                                    <span>最近结果：</span>
+                                    <StatusBadge
+                                      tone={lastDeliveryMeta.tone}
+                                      dot={Boolean(h.last_delivery)}
+                                      label={lastDeliveryMeta.headline}
+                                    />
+                                    {lastDeliveryMeta.detail ? (
+                                      <span className="lk-tabular">{lastDeliveryMeta.detail}</span>
+                                    ) : null}
+                                  </div>
+                                </div>
+                                <div className="shrink-0">
+                                  {h.active ? (
+                                    <Button
+                                      variant="danger-ghost"
+                                      size="sm"
+                                      onClick={() => setRevokeHookTarget(h)}
+                                    >
+                                      停用
+                                    </Button>
+                                  ) : (
+                                    <span className="text-xs text-[var(--muted)]">已停用</span>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+
+                        {hooksQuery.isFetchNextPageError ? (
+                          <Alert tone="danger">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span>加载更多回调失败：{formatApiError(hooksQuery.error)}</span>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => void hooksQuery.fetchNextPage()}
+                              >
+                                重试加载
                               </Button>
                             </div>
-                          </li>
-                        ))}
-                      </ul>
+                          </Alert>
+                        ) : null}
+
+                        {hooksQuery.hasNextPage ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-3">
+                            <span className="lk-tabular text-xs text-[var(--muted)]">
+                              {hooksCountLabel}，如需查看更早端点请继续加载。
+                            </span>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              pending={hooksQuery.isFetchingNextPage}
+                              loadingLabel="加载中…"
+                              onClick={() => void hooksQuery.fetchNextPage()}
+                            >
+                              加载更多回调
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
                     )}
                   </div>
                 </div>

@@ -34,6 +34,7 @@ import (
 	"github.com/linketic/linketic/internal/privacy"
 	"github.com/linketic/linketic/internal/resources"
 	"github.com/linketic/linketic/internal/settings"
+	"github.com/linketic/linketic/internal/webhooks"
 	"github.com/linketic/linketic/internal/workspaces"
 )
 
@@ -283,11 +284,11 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 		if newState == "approved" && objKind == "resource" {
 			// 审核/申诉通过：draft 自动上线为 active 并推送 upsert；严守 AT-034，用户原 paused 态绝不自动改为 active
 			var wsID, createdBy uuid.UUID
-			var curState string
+			var curKind, curState string
 			var curPolicyVer int64
 			if err := pgtx.QueryRow(r.Context(), `
-				SELECT workspace_id, created_by, state, policy_version FROM resources WHERE id = $1 FOR UPDATE
-			`, objID).Scan(&wsID, &createdBy, &curState, &curPolicyVer); err == nil {
+				SELECT workspace_id, created_by, kind, state, policy_version FROM resources WHERE id = $1 FOR UPDATE
+			`, objID).Scan(&wsID, &createdBy, &curKind, &curState, &curPolicyVer); err == nil {
 				newPolicyVer := curPolicyVer + 1
 				nextResState, effect := resolveResourceApproveTransition(curState)
 				_, _ = pgtx.Exec(r.Context(), `
@@ -298,6 +299,17 @@ func (s *Service) HandleDecideAppeal(w http.ResponseWriter, r *http.Request) {
 					VALUES ('resource', $1, $2, $3)
 					ON CONFLICT (entity, entity_id, version) DO NOTHING
 				`, objID, newPolicyVer, effect)
+				if err := s.emitWebhook(r.Context(), pgtx, wsID, webhooks.EventResourceUpdated, webhooks.ResourceUpdatedPolicyKey(objID, newPolicyVer), map[string]any{
+					"event":          webhooks.EventResourceUpdated,
+					"workspace_id":   wsID.String(),
+					"resource_id":    objID.String(),
+					"resource_type":  curKind,
+					"status":         nextResState,
+					"review":         "approved",
+					"policy_version": newPolicyVer,
+				}); err != nil {
+					return err
+				}
 				wakeResID = objID
 				s.notifyResourceMail(r.Context(), pgtx, wsID, createdBy, "appeal_result",
 					"appeal_result:"+apID.String()+":"+newState,
@@ -2074,9 +2086,9 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 	errSystemActionReview := errors.New("system_action_review_super_admin_only")
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID, createdBy uuid.UUID
-		var curState, curReview string
+		var curKind, curState, curReview string
 		var curPolicyVer int64
-		if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by, state, review, policy_version FROM resources WHERE id = $1 FOR UPDATE`, rid).Scan(&wsID, &createdBy, &curState, &curReview, &curPolicyVer); err != nil {
+		if err := pgtx.QueryRow(r.Context(), `SELECT workspace_id, created_by, kind, state, review, policy_version FROM resources WHERE id = $1 FOR UPDATE`, rid).Scan(&wsID, &createdBy, &curKind, &curState, &curReview, &curPolicyVer); err != nil {
 			return err
 		}
 		isUnblock := curReview == "blocked" && (input.Action == "restore" || input.Action == "approve")
@@ -2128,7 +2140,9 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 		}
 		newPolicyVer := curPolicyVer + 1
 		effect := "invalidate"
+		nextStateForHook := curState
 		if input.Action == "delete" {
+			nextStateForHook = "deleted"
 			if _, err := pgtx.Exec(r.Context(), `
 				UPDATE resources SET state = 'deleted', deleted_at = COALESCE(deleted_at, now()), policy_version = $2, updated_at = now()
 				WHERE id = $1
@@ -2142,6 +2156,7 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 			if newRev == "approved" {
 				nextState, effect = resolveResourceApproveTransition(curState)
 			}
+			nextStateForHook = nextState
 			if _, err := pgtx.Exec(r.Context(), `UPDATE resources SET state = $2, review = $3, policy_version = $4, updated_at = now() WHERE id = $1`, rid, nextState, newRev, newPolicyVer); err != nil {
 				return err
 			}
@@ -2150,6 +2165,23 @@ func (s *Service) HandleActResource(w http.ResponseWriter, r *http.Request) {
 			INSERT INTO edge_changes (entity, entity_id, version, effect)
 			VALUES ('resource', $1, $2, $3) ON CONFLICT (entity, entity_id, version) DO NOTHING
 		`, rid, newPolicyVer, effect)
+		whEvent := webhooks.EventResourceUpdated
+		whKey := webhooks.ResourceUpdatedPolicyKey(rid, newPolicyVer)
+		if input.Action == "delete" {
+			whEvent = webhooks.EventResourceDeleted
+			whKey = webhooks.ResourceDeletedKey(rid, newPolicyVer)
+		}
+		if err := s.emitWebhook(r.Context(), pgtx, wsID, whEvent, whKey, map[string]any{
+			"event":          whEvent,
+			"workspace_id":   wsID.String(),
+			"resource_id":    rid.String(),
+			"resource_type":  curKind,
+			"status":         nextStateForHook,
+			"review":         newRev,
+			"policy_version": newPolicyVer,
+		}); err != nil {
+			return err
+		}
 		if input.Action == "suspend" || input.Action == "reject" {
 			_, _ = pgtx.Exec(r.Context(), `
 				INSERT INTO moderation_actions (id, object_kind, object_id, action, reason, agent_id)
@@ -2597,11 +2629,11 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 	var newVer int64
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		var wsID *uuid.UUID
-		var hostname, prov string
+		var hostname, prov, prevState string
 		var ownRec *string
 		if err := pgtx.QueryRow(r.Context(), `
-			SELECT workspace_id, hostname, ownership_record, provider FROM domains WHERE id = $1 FOR UPDATE
-		`, did).Scan(&wsID, &hostname, &ownRec, &prov); err != nil {
+			SELECT workspace_id, hostname, ownership_record, provider, state FROM domains WHERE id = $1 FOR UPDATE
+		`, did).Scan(&wsID, &hostname, &ownRec, &prov, &prevState); err != nil {
 			return err
 		}
 		isReleaseOrDelete := input.Action == "delete" || input.Action == "release"
@@ -2682,6 +2714,32 @@ func (s *Service) HandleActDomain(w http.ResponseWriter, r *http.Request) {
 				},
 			}); err != nil {
 				return err
+			}
+		}
+		if input.Action == "force_activate" && wsID != nil && *wsID != uuid.Nil {
+			if prevState != "verified" && prevState != "issuing" && prevState != "active" {
+				if err := s.emitWebhook(r.Context(), pgtx, *wsID, webhooks.EventDomainVerified, webhooks.DomainVerifiedKey(did, newVer), map[string]any{
+					"event":        webhooks.EventDomainVerified,
+					"workspace_id": wsID.String(),
+					"domain_id":    did.String(),
+					"hostname":     hostname,
+					"state":        "active",
+					"version":      newVer,
+				}); err != nil {
+					return err
+				}
+			}
+			if prevState != "active" {
+				if err := s.emitWebhook(r.Context(), pgtx, *wsID, webhooks.EventDomainActive, webhooks.DomainActiveKey(did, newVer), map[string]any{
+					"event":        webhooks.EventDomainActive,
+					"workspace_id": wsID.String(),
+					"domain_id":    did.String(),
+					"hostname":     hostname,
+					"state":        "active",
+					"version":      newVer,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		facts := map[string]any{"state": newState, "reason": input.Reason}

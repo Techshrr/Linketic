@@ -159,6 +159,7 @@ func main() {
 	resSvc.Region = cfg.Region
 	resSvc.AppOrigin = cfg.AppOrigin
 	resSvc.SetM4Deps(authSvc.Cipher, fileSvc.FetchObjectBytes)
+	resSvc.SetEnableWebhooks(cfg.EnableWebhooks)
 	staffSvc, err := staff.NewService(pool, rdb, cfg)
 	if err != nil {
 		logger.Error("初始化举报与员工运营服务失败", slog.String("error", "staff_init_failed"))
@@ -166,6 +167,7 @@ func main() {
 	}
 	staffSvc.Captcha = captchaSvc
 	staffSvc.Settings = settingsSvc
+	staffSvc.SetEnableWebhooks(cfg.EnableWebhooks)
 	if err := staff.EnsureBootstrapSuperAdmin(ctx, staffSvc, cfg.StaffBootstrapEmail, cfg.StaffBootstrapPassword, cfg.StaffBootstrapName); err != nil {
 		logger.Error("引导初始化超级管理员失败", slog.String("error", err.Error()))
 		os.Exit(1)

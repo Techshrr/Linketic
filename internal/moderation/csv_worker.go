@@ -19,6 +19,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 const maxCSVImportRows = 1000
@@ -62,9 +63,10 @@ type CSVImportSummary struct {
 
 // CSVWorker 执行异步 CSV 批量建链导入（≤1000 行，逐行幂等，失败行不阻塞合法行）。
 type CSVWorker struct {
-	Pool         *pgxpool.Pool
-	BlockedHosts []string
-	Logger       *slog.Logger
+	Pool           *pgxpool.Pool
+	BlockedHosts   []string
+	EnableWebhooks bool
+	Logger         *slog.Logger
 }
 
 // HandleOutbox 处理单条 csv.import 事件。
@@ -406,6 +408,19 @@ func (w *CSVWorker) importOneRow(
 				"slug":    chosenSlug,
 			},
 		})
+		if err := webhooks.EnqueueEvent(ctx, pgtx, w.EnableWebhooks, wsID, webhooks.EventResourceCreated, webhooks.ResourceCreatedKey(resID), map[string]any{
+			"event":         webhooks.EventResourceCreated,
+			"workspace_id":  wsID.String(),
+			"resource_id":   resID.String(),
+			"resource_type": "url",
+			"status":        "draft",
+			"review":        "pending",
+			"version":       1,
+			"slug":          chosenSlug,
+			"source":        "csv_import",
+		}); err != nil {
+			return err
+		}
 		return nil
 	})
 	if txErr != nil {
