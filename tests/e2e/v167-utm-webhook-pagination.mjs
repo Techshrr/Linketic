@@ -3,6 +3,9 @@
  * Linketic v1.6.7 UTM 五字段、UTM/Webhook next_cursor 分页与投递状态端到端验收脚本
  *
  * 运行方式（连接真实隔离后端）：
+ *   前提：新建隔离库默认 `captcha_settings` 开启 `enable_login` / `enable_register` / `enable_forgot_password`，
+ *   运行本脚本前请先在隔离测试库关闭上述验证码开关（严禁对生产库执行）。
+ *
  *   LINKETIC_APP_URL=http://127.0.0.1:5173 \
  *   LINKETIC_CORE_API_URL=http://127.0.0.1:18080 \
  *   LINKETIC_EDGE_URL=http://127.0.0.1:18081 \
@@ -176,6 +179,48 @@ async function listAllCursorItems(page, path, limit = 50) {
   return { items: all, lastPage };
 }
 
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isPlaceholderUtmOption(label) {
+  const t = label.trim();
+  return !t || t.startsWith("手动填写") || t.startsWith("暂无已保存模板");
+}
+
+async function openComboboxListbox(page, combobox) {
+  await combobox.click();
+  const listbox = page.getByRole("listbox").last();
+  await listbox.waitFor({ state: "visible", timeout: 5_000 });
+  return listbox;
+}
+
+async function closeComboboxIfOpen(page, combobox) {
+  const expanded = await combobox.getAttribute("aria-expanded");
+  if (expanded === "true") {
+    await page.keyboard.press("Escape");
+  }
+}
+
+async function getSelectOptionLabels(page, combobox) {
+  if (await combobox.isDisabled()) {
+    return [];
+  }
+  const listbox = await openComboboxListbox(page, combobox);
+  const raw = await listbox.getByRole("option").allInnerTexts();
+  await closeComboboxIfOpen(page, combobox);
+  return raw.map((s) => s.trim()).filter((s) => !isPlaceholderUtmOption(s));
+}
+
+async function selectOptionByLabel(page, combobox, matcher) {
+  const listbox = await openComboboxListbox(page, combobox);
+  const option =
+    typeof matcher === "string"
+      ? listbox.getByRole("option", { name: matcher, exact: true })
+      : listbox.getByRole("option", { name: matcher }).first();
+  await option.click();
+}
+
 async function ensureNoHorizontalOverflow(page, label) {
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 2,
@@ -205,8 +250,8 @@ async function ensureSignedInAndWorkspaces(page) {
       await pwInputs.nth(1).fill(password);
     }
     await page.locator('input[type="checkbox"]').first().check();
-    await page.getByRole("button", { name: /注册|创建账号/ }).click();
-    await page.getByText(/我们已向您的邮箱发送验证邮件/).waitFor({ timeout: 15_000 });
+    await page.getByRole("button", { name: "创建账号并继续", exact: true }).click();
+    await page.getByText(/请查收验证邮件|发送验证邮件/).first().waitFor({ timeout: 15_000 });
     const tok = await pollMailpitToken(email);
     await page.goto(`${APP_URL}/verify-email?token=${encodeURIComponent(tok)}`, {
       waitUntil: "networkidle",
@@ -215,9 +260,9 @@ async function ensureSignedInAndWorkspaces(page) {
     await page.waitForURL(/\/w\/[^/]+\/resources/, { timeout: 20_000 });
   }
 
-  const meRes = await browserApi(page, "GET", "/me");
-  assert.ok(meRes.ok, `GET /me 失败: ${meRes.status} ${meRes.text}`);
-  const workspaces = meRes.json?.workspaces ?? [];
+  const wsRes = await browserApi(page, "GET", "/workspaces");
+  assert.ok(wsRes.ok, `GET /workspaces 失败: ${wsRes.status} ${wsRes.text}`);
+  const workspaces = wsRes.json?.items ?? [];
   assert.ok(workspaces.length >= 1, "未找到可用工作空间");
 
   const wsA = workspaces[0];
@@ -346,7 +391,7 @@ async function runUtmFiveFieldsAndTemplates(page, wsA, suffix) {
   await page.getByLabel(/Content（内容|Content/).fill("dirty-content");
 
   const tplSelect = page.getByLabel("快捷套用模板");
-  await tplSelect.selectOption(legacyTplRes.json.id);
+  await selectOptionByLabel(page, tplSelect, legacyTplRes.json.name);
   assert.equal(await page.getByLabel(/Source（来源）|Source/).inputValue(), "legacy-s");
   assert.equal(await page.getByLabel(/Medium（媒介）|Medium/).inputValue(), "legacy-m");
   assert.equal(await page.getByLabel(/Campaign（活动）|Campaign/).inputValue(), "legacy-c");
@@ -354,7 +399,7 @@ async function runUtmFiveFieldsAndTemplates(page, wsA, suffix) {
   assert.equal(await page.getByLabel(/Content（内容|Content/).inputValue(), "", "选中三字段旧模板必须清空 content");
 
   await page.getByRole("button", { name: "清空参数" }).click();
-  assert.equal(await tplSelect.inputValue(), "");
+  assert.match((await tplSelect.innerText()).trim(), /^手动填写/, "清空参数后模板下拉应复位为占位文案");
   assert.equal(await page.getByLabel(/Source（来源）|Source/).inputValue(), "");
   assert.equal(await page.getByLabel(/Medium（媒介）|Medium/).inputValue(), "");
   assert.equal(await page.getByLabel(/Campaign（活动）|Campaign/).inputValue(), "");
@@ -444,15 +489,13 @@ async function runUtmPagination(page, wsA, wsB, suffix) {
   await page.getByText("已加载 51 个模板").waitFor({ timeout: 10_000 });
 
   const tplSelect = page.getByLabel("快捷套用模板");
-  const optionValues51 = await tplSelect.locator("option").evaluateAll((els) =>
-    els.map((el) => el.getAttribute("value") || "").filter(Boolean),
-  );
-  assert.equal(optionValues51.length, 51, "51 条模板加载后下拉选项应为 51");
-  assert.equal(new Set(optionValues51).size, 51, "51 条模板下拉选项不得重复");
+  const optionLabels51 = await getSelectOptionLabels(page, tplSelect);
+  assert.equal(optionLabels51.length, 51, "51 条模板加载后下拉选项应为 51");
+  assert.equal(new Set(optionLabels51).size, 51, "51 条模板下拉选项不得重复");
 
   // 删除末页第 51 条
-  const lastId51 = optionValues51[optionValues51.length - 1];
-  await tplSelect.selectOption(lastId51);
+  const lastLabel51 = optionLabels51[optionLabels51.length - 1];
+  await selectOptionByLabel(page, tplSelect, lastLabel51);
   await page.getByRole("button", { name: "删除所选模板" }).click();
   await page.getByText("已删除所选 UTM 模板。").waitFor({ timeout: 10_000 });
   await page.getByText("已加载 50 个模板").waitFor({ timeout: 10_000 });
@@ -468,22 +511,15 @@ async function runUtmPagination(page, wsA, wsB, suffix) {
   await page.getByRole("button", { name: "加载更多模板" }).click();
   await page.getByText("已加载 101 个模板").waitFor({ timeout: 10_000 });
 
-  const optionValues101 = await page.getByLabel("快捷套用模板").locator("option").evaluateAll((els) =>
-    els.map((el) => el.getAttribute("value") || "").filter(Boolean),
-  );
-  assert.equal(optionValues101.length, 101, "101 条模板加载后下拉选项应为 101");
-  assert.equal(new Set(optionValues101).size, 101, "101 条模板下拉选项不得重复");
+  const tplSelect101 = page.getByLabel("快捷套用模板");
+  const optionLabels101 = await getSelectOptionLabels(page, tplSelect101);
+  assert.equal(optionLabels101.length, 101, "101 条模板加载后下拉选项应为 101");
+  assert.equal(new Set(optionLabels101).size, 101, "101 条模板下拉选项不得重复");
 
   // 校验早期旧模板（以 prefix 命名）仍可选中并回填五字段中的参数
-  const oldOption = await page.getByLabel("快捷套用模板").locator("option").evaluateAll(
-    (els, pfx) => {
-      const hit = els.find((el) => (el.textContent || "").includes(pfx));
-      return hit ? hit.getAttribute("value") || "" : "";
-    },
-    prefix,
-  );
-  assert.ok(oldOption, "应在 101 条已加载列表中找到早期 seed 旧模板");
-  await page.getByLabel("快捷套用模板").selectOption(oldOption);
+  const oldLabel = optionLabels101.find((label) => label.includes(prefix));
+  assert.ok(oldLabel, "应在 101 条已加载列表中找到早期 seed 旧模板");
+  await selectOptionByLabel(page, tplSelect101, oldLabel);
   assert.equal(await page.getByLabel(/Source（来源）|Source/).inputValue(), "seed", "旧模板应可正常选中回填 Source");
   assert.ok((await page.getByLabel(/Term（关键词|Term/).inputValue()).startsWith("term-"), "旧模板应可正常选中回填 Term");
   assert.ok((await page.getByLabel(/Content（内容|Content/).inputValue()).startsWith("content-"), "旧模板应可正常选中回填 Content");
@@ -497,10 +533,8 @@ async function runUtmPagination(page, wsA, wsB, suffix) {
   await openCreateUrlDrawer(page, wsB.slug);
   await page.waitForTimeout(300);
   assert.equal(await page.getByLabel(/Source（来源）|Source/).inputValue(), "", "切工作空间后应清空 UTM 输入");
-  const wsBOptionValues = await page.getByLabel("快捷套用模板").locator("option").evaluateAll((els) =>
-    els.map((el) => el.getAttribute("value") || "").filter(Boolean),
-  );
-  assert.equal(wsBOptionValues.length, 0, "工作空间 B 不得混入工作空间 A 的 UTM 模板");
+  const wsBOptionLabels = await getSelectOptionLabels(page, page.getByLabel("快捷套用模板"));
+  assert.equal(wsBOptionLabels.length, 0, "工作空间 B 不得混入工作空间 A 的 UTM 模板");
   console.log("场景5 [UTM 模板 51/101 分页 + 末页删除 + 切空间隔离] PASS");
 }
 
@@ -579,9 +613,12 @@ async function runWebhookPaginationAndStatus(page, wsA, wsB, suffix, password) {
   assert.equal(urls51.length, 51, `51 条 Webhook 渲染数应为 51，实际 ${urls51.length}`);
   assert.equal(new Set(urls51).size, 51, "51 条 Webhook 列表不得重复");
 
-  // 停用末页第 51 条
+  // 停用末页第 51 条（用精确正则匹配避免 /1 子串命中 /10–/19）
   const lastRowUrl51 = urls51[urls51.length - 1];
-  const lastRow = hookRows51.filter({ hasText: lastRowUrl51 });
+  const lastRowPattern = new RegExp(`^${escapeRegExp(lastRowUrl51)}$`);
+  const lastRow = hookRows51.filter({
+    has: page.locator("code.lk-mono.break-all", { hasText: lastRowPattern }),
+  });
   await lastRow.getByRole("button", { name: "停用" }).click();
   await page.getByRole("button", { name: "确认停用" }).click();
   await performStepUpIfNeeded(page, password);
@@ -597,7 +634,11 @@ async function runWebhookPaginationAndStatus(page, wsA, wsB, suffix, password) {
     `停用末页第 51 条后预期为 50（过滤停用）或 51（保留已停用状态），实际 ${urlsAfterRevoke51.length}`,
   );
   if (urlsAfterRevoke51.length === 51) {
-    await hookRows51.filter({ hasText: lastRowUrl51 }).getByText("已停用").first().waitFor({ timeout: 5_000 });
+    await hookRows51
+      .filter({ has: page.locator("code.lk-mono.break-all", { hasText: lastRowPattern }) })
+      .getByText("已停用")
+      .first()
+      .waitFor({ timeout: 5_000 });
   }
 
   // 补齐到 101 条并验证三次分页（50 -> 100 -> 101）

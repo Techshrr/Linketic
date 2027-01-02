@@ -328,7 +328,7 @@ import type { HookDeliveryStatus, HookDeliverySummary } from "./utmAndHooks";
 
 export type { HookDeliveryStatus, HookDeliverySummary };
 
-// 兼容尚未合入 schema.d.ts 的可选字段 delivery_enabled 与 last_delivery
+// schema.d.ts 已同步 HookDeliverySummary 与 delivery_enabled；此处收窄为 utmAndHooks 视图类型
 export type HookItem = Omit<components["schemas"]["Hook"], "last_delivery"> & {
   last_delivery?: HookDeliverySummary | null;
 };

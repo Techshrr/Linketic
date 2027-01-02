@@ -115,9 +115,15 @@ export function CreateUrlDrawer({
     (d) => d.purpose === "short" && d.state === "active",
   );
 
-  // 随工作空间切换重置域名与 UTM 模板选择
+  // 随工作空间切换重置域名、草稿与 UTM 模板选择
   useEffect(() => {
     setDomainId("");
+    setTargetUrl("");
+    setSlug("");
+    setTitle("");
+    setError(null);
+    setFieldErrors({});
+    setCreated(null);
     setSelectedUtmId("");
     setUtmSource("");
     setUtmMedium("");

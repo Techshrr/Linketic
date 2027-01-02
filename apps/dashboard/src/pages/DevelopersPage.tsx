@@ -136,6 +136,22 @@ export function DevelopersPage() {
     enabled: Boolean(user && wid && isOwner),
   });
 
+  const keys = keysQuery.data ?? [];
+  const hooks = useMemo(
+    () => flattenPagesById(hooksQuery.data?.pages),
+    [hooksQuery.data?.pages],
+  );
+  const deliveryEnabled = useMemo(
+    () => getGlobalDeliveryEnabled(hooksQuery.data?.pages),
+    [hooksQuery.data?.pages],
+  );
+  const deliveryBanner = getGlobalDeliveryBannerMeta(deliveryEnabled);
+  const hooksCountLabel = formatLoadedCountLabel(
+    hooks.length,
+    "个",
+    Boolean(hooksQuery.hasNextPage),
+  );
+
   const runWithStepUp = async (fn: () => Promise<void>) => {
     setMsg(null);
     try {
@@ -250,21 +266,6 @@ export function DevelopersPage() {
     });
   };
 
-  const keys = keysQuery.data ?? [];
-  const hooks = useMemo(
-    () => flattenPagesById(hooksQuery.data?.pages),
-    [hooksQuery.data?.pages],
-  );
-  const deliveryEnabled = useMemo(
-    () => getGlobalDeliveryEnabled(hooksQuery.data?.pages),
-    [hooksQuery.data?.pages],
-  );
-  const deliveryBanner = getGlobalDeliveryBannerMeta(deliveryEnabled);
-  const hooksCountLabel = formatLoadedCountLabel(
-    hooks.length,
-    "个",
-    Boolean(hooksQuery.hasNextPage),
-  );
   const sampleCurl = `curl -sS "https://<您的服务域名>/api/v1/workspaces/${wid}/resources?limit=20" \\\n  -H "Authorization: Bearer <您的 API 密钥>" \\\n  -H "Accept: application/json"`;
   const sampleResponseJson = JSON.stringify(
     {
