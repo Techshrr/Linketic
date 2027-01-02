@@ -29,6 +29,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/logx"
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 // EdgeWakeupChannel 是通知 edge-router 增量拉取 edge_changes 的 Redis Pub/Sub 频道。
@@ -936,6 +937,18 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 			}); err != nil {
 				return err
 			}
+			if err := s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceCreated, webhooks.ResourceCreatedKey(resID), map[string]any{
+				"event":         webhooks.EventResourceCreated,
+				"workspace_id":  wid.String(),
+				"resource_id":   resID.String(),
+				"resource_type": "url",
+				"status":        "draft",
+				"review":        "pending",
+				"version":       1,
+				"slug":          chosenSlug,
+			}); err != nil {
+				return err
+			}
 
 			tURL := targetURL
 			var afStr, exStr *string
@@ -1532,7 +1545,19 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 				"target_changed": targetChanged,
 			},
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceUpdated, webhooks.ResourceUpdatedKey(resID, newVersion), map[string]any{
+			"event":          webhooks.EventResourceUpdated,
+			"workspace_id":   wid.String(),
+			"resource_id":    resID.String(),
+			"resource_type":  kind,
+			"status":         newState,
+			"review":         newReview,
+			"version":        newVersion,
+			"policy_version": newPolicyVer,
+		})
 	})
 
 	if txErr != nil {

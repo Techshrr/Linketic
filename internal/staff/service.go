@@ -28,6 +28,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
 	"github.com/linketic/linketic/internal/settings"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 const (
@@ -779,14 +780,14 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 
 	txErr := tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
 		// 先锁定关联资源（若存在），确保 blocked -> approved 无论走 approve 还是 restore 均严格强制双人复核。
-		var curResState, curResReview string
+		var curResKind, curResState, curResReview string
 		var curResPolicyVer int64
 		var resWSID, resCreatedBy uuid.UUID
 		hasResource := false
 		if resID != nil {
 			resErr := pgtx.QueryRow(r.Context(), `
-				SELECT workspace_id, created_by, state, review, policy_version FROM resources WHERE id = $1 FOR UPDATE
-			`, *resID).Scan(&resWSID, &resCreatedBy, &curResState, &curResReview, &curResPolicyVer)
+				SELECT workspace_id, created_by, kind, state, review, policy_version FROM resources WHERE id = $1 FOR UPDATE
+			`, *resID).Scan(&resWSID, &resCreatedBy, &curResKind, &curResState, &curResReview, &curResPolicyVer)
 			if resErr != nil && !errors.Is(resErr, pgx.ErrNoRows) {
 				return resErr
 			}
@@ -865,6 +866,17 @@ func (s *Service) HandleDecideReport(w http.ResponseWriter, r *http.Request) {
 					VALUES ('resource', $1, $2, $3)
 					ON CONFLICT (entity, entity_id, version) DO NOTHING
 				`, *resID, newPolicyVer, effect)
+				if err := s.emitWebhook(r.Context(), pgtx, resWSID, webhooks.EventResourceUpdated, webhooks.ResourceUpdatedPolicyKey(*resID, newPolicyVer), map[string]any{
+					"event":          webhooks.EventResourceUpdated,
+					"workspace_id":   resWSID.String(),
+					"resource_id":    resID.String(),
+					"resource_type":  curResKind,
+					"status":         nextResState,
+					"review":         newResReview,
+					"policy_version": newPolicyVer,
+				}); err != nil {
+					return err
+				}
 				wakeResID = *resID
 				if input.Action == "suspend" {
 					s.notifyResourceMail(r.Context(), pgtx, resWSID, resCreatedBy, "restricted",

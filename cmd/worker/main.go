@@ -122,6 +122,7 @@ func main() {
 		Cipher:          cipher,
 		AppOrigin:       cfg.AppOrigin,
 		WebOrigin:       cfg.WebOrigin,
+		EnableWebhooks:  cfg.EnableWebhooks,
 		Logger:          logger,
 	}
 	domainProvider, err := domain.NewProviderFromConfig(cfg)

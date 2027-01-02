@@ -21,6 +21,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 // ScanPayload 对应 outbox 中 topic="resource.scan" 的载荷结构。
@@ -70,6 +71,7 @@ type Worker struct {
 	Cipher          *crypto.Cipher
 	AppOrigin       string
 	WebOrigin       string
+	EnableWebhooks  bool
 	Logger          *slog.Logger
 }
 
@@ -204,14 +206,14 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 			return err
 		}
 
-		var curState, curReview string
+		var curKind, curState, curReview string
 		var curVersion, curPolicyVer int64
 		var createdBy uuid.UUID
 		err := pgtx.QueryRow(ctx, `
-			SELECT state, review, version, policy_version, created_by
+			SELECT kind, state, review, version, policy_version, created_by
 			FROM resources
 			WHERE id = $1 AND workspace_id = $2
-		`, resID, wsID).Scan(&curState, &curReview, &curVersion, &curPolicyVer, &createdBy)
+		`, resID, wsID).Scan(&curKind, &curState, &curReview, &curVersion, &curPolicyVer, &createdBy)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				staleDropped = true
@@ -296,6 +298,18 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 				VALUES ('resource', $1, $2, $3)
 				ON CONFLICT (entity, entity_id, version) DO NOTHING
 			`, resID, newPolicyVer, edgeEffect); err != nil {
+				return err
+			}
+			if err := webhooks.EnqueueEvent(ctx, pgtx, w.EnableWebhooks, wsID, webhooks.EventResourceUpdated, webhooks.ResourceUpdatedPolicyKey(resID, newPolicyVer), map[string]any{
+				"event":          webhooks.EventResourceUpdated,
+				"workspace_id":   wsID.String(),
+				"resource_id":    resID.String(),
+				"resource_type":  curKind,
+				"status":         newState,
+				"review":         newReview,
+				"version":        curVersion,
+				"policy_version": newPolicyVer,
+			}); err != nil {
 				return err
 			}
 			shouldWakeEdge = true
