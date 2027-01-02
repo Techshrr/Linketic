@@ -1,34 +1,5 @@
 {
   "schema_version": 1,
-  "status": "candidate",
-  "version": "v1.6.7",
-  "channel": "正式版",
-  "prerelease": false,
-  "date": null,
-  "published_at": null,
-  "title": "完成 UTM 边缘注入与旧缓存定向失效、Webhook 七类业务事件异步投递闭环，以及控制台五字段配置与游标分页补修",
-  "summary": "基于 v1.6.6 上线后复核，闭环修复短链边缘 UTM 跳转注入与限次/密码解锁确认、旧版无 UTM 缓存定向失效、路由预览与备用目标 URL 审核、Webhook 七类业务事件独立异步投递管道（含开关防积压与防重开群发），以及控制台 UTM 五字段配置回填与游标分页状态区分。PostgreSQL Schema 维持 v15，零新增数据库迁移与零新增依赖，支持自 v1.6.0–v1.6.6 保留数据平滑升级。真实第三方 Webhook 接收端及 OAuth/SES/支付/Cloudflare 等外部联调仍需真实凭证单独验证；system_settings('storage') 中页面存档开关字段仍不直接控制运行期。",
-  "changes": [
-    {
-      "type": "修复",
-      "text": "修复短链边缘跳转与限次/密码解锁确认（HandleClaim）漏注 UTM 参数的问题：统一复用 resources.MergeUTM（保留原始非替换参数顺序与编码、仅移除同名及百分号编码同名 UTM 键、绝不透传访客来访 query、保留 #fragment），并在路由缓存引入 CacheVersion=2 定向失效缺失 UTM 的旧缓存（无需清空 Redis）；修复达到 max_clicks 吊销授权后同一 claim_key 幂等重放与新 claim_key 返回 410 防泄露。"
-    },
-    {
-      "type": "修复",
-      "text": "补齐路由预览与备用目标 URL 审核闭环：创建、更新与异步审核统一提取并校验 expiration_fallback_url 与目标 URL，阻断恶意备用地址绕过审核，同时拒绝非法 301 路由状态码配置。"
-    },
-    {
-      "type": "新增",
-      "text": "打通 Webhook 七类业务事件（resource.created / resource.updated / resource.deleted / domain.verified / domain.active / file.scanned / file.rejected）真实异步出站投递闭环：新增独立 webhook.dispatch outbox 队列主题与核心队列隔离，在 URL/文件/文本/主页/批量/CSV/域名/审核/举报处理入口与业务变更同事务入队最小脱敏载荷（严禁包含 target_url、密钥或邮箱），支持 HMAC-SHA256 签名与 HTTPS 连接级防 SSRF；ENABLE_WEBHOOKS 默认关闭，关闭时写入已终结 suppressed 记录不积压，超过 24 小时陈旧事件丢弃防重开群发，每端点独立维护重试退避（默认 5s/30s/2m/10m、最多 5 次）与投递摘要。"
-    },
-    {
-      "type": "优化",
-      "text": "补齐用户控制台 UTM 五字段（source/medium/campaign/term/content）完整配置与回填（新建链接抽屉与资源详情页浅拷贝合并 routing_rules，不误删 social_og 等既有字段）；为 UTM 模板与 Webhook 回调端点接入游标分页去重合并与「已加载」计数文案，并清晰区分全局投递总开关状态与单端点最近投递状态（delivered/retrying/failed/suppressed）。"
-    },
-    {
-      "type": "优化",
-      "text": "补充核心回归测试覆盖（边缘 UTM/旧缓存定向失效/限次解锁、备用 URL 审核与路由预览、outbox 主题隔离、Webhook 全生命周期与七类事件接线、控制台 UTM 与 Hook 状态工具单测及分页 E2E 脚本），同步版本文档与运行时配置矩阵；无新增数据库迁移（Schema 维持 v15）。"
-    }
-  ],
-  "source_ref": "/changelog/#v1.6.7"
+  "status": "idle",
+  "version": null
 }
