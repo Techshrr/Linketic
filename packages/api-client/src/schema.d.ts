@@ -4330,6 +4330,19 @@ export interface components {
             id: string;
             secret: string;
         };
+        HookDeliverySummary: {
+            /** Format: uuid */
+            event_id: string;
+            event: string;
+            /** @enum {string} */
+            status: "delivered" | "retrying" | "failed" | "suppressed";
+            http_status: number | null;
+            attempts: number;
+            next_at: string | null;
+            finished_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
         Hook: {
             /** Format: uuid */
             id: string;
@@ -4337,6 +4350,7 @@ export interface components {
             url: string;
             events: string[];
             active: boolean;
+            last_delivery?: components["schemas"]["HookDeliverySummary"] | null;
         };
         Event: {
             /** Format: uuid */
@@ -4813,6 +4827,7 @@ export interface components {
         HookPage: {
             items: components["schemas"]["Hook"][];
             next_cursor: string | null;
+            delivery_enabled?: boolean;
         };
         IssueHookInput: {
             /** Format: uri */

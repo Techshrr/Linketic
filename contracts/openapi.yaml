@@ -11957,6 +11957,51 @@ components:
       required:
       - id
       - secret
+    HookDeliverySummary:
+      type: object
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        event:
+          type: string
+        status:
+          type: string
+          enum:
+          - delivered
+          - retrying
+          - failed
+          - suppressed
+        http_status:
+          anyOf:
+          - type: integer
+          - type: 'null'
+        attempts:
+          type: integer
+          minimum: 0
+        next_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+      additionalProperties: false
+      required:
+      - event_id
+      - event
+      - status
+      - http_status
+      - attempts
+      - next_at
+      - finished_at
+      - created_at
     Hook:
       type: object
       properties:
@@ -11975,6 +12020,10 @@ components:
           maxItems: 100
         active:
           type: boolean
+        last_delivery:
+          anyOf:
+          - $ref: '#/components/schemas/HookDeliverySummary'
+          - type: 'null'
       additionalProperties: false
       required:
       - id
@@ -13508,6 +13557,8 @@ components:
           anyOf:
           - type: string
           - type: 'null'
+        delivery_enabled:
+          type: boolean
       additionalProperties: false
       required:
       - items

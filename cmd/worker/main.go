@@ -37,6 +37,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/privacy"
 	"github.com/linketic/linketic/internal/settings"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 func main() {
@@ -129,9 +130,10 @@ func main() {
 		os.Exit(1)
 	}
 	batchWorker := &moderation.BatchWorker{
-		Pool:   pool,
-		Redis:  rdb,
-		Logger: logger,
+		Pool:           pool,
+		Redis:          rdb,
+		EnableWebhooks: cfg.EnableWebhooks,
+		Logger:         logger,
 	}
 	domainWorker := &moderation.DomainWorker{
 		Pool:             pool,
@@ -141,6 +143,7 @@ func main() {
 		Cipher:           cipher,
 		AppOrigin:        cfg.AppOrigin,
 		WebOrigin:        cfg.WebOrigin,
+		EnableWebhooks:   cfg.EnableWebhooks,
 		Logger:           logger,
 	}
 	var fileScanner filescan.Scanner
@@ -177,19 +180,28 @@ func main() {
 		Cipher:          cipher,
 		AppOrigin:       cfg.AppOrigin,
 		WebOrigin:       cfg.WebOrigin,
+		EnableWebhooks:  cfg.EnableWebhooks,
 		Logger:          logger,
 	}
 	csvWorker := &moderation.CSVWorker{
-		Pool:         pool,
-		BlockedHosts: []string{cfg.ShortHost, cfg.FileHost},
-		Logger:       logger,
+		Pool:           pool,
+		BlockedHosts:   []string{cfg.ShortHost, cfg.FileHost},
+		EnableWebhooks: cfg.EnableWebhooks,
+		Logger:         logger,
 	}
 	bioWorker := &moderation.BioWorker{
 		Pool:            pool,
 		Redis:           rdb,
 		Scanner:         scanner,
 		ScannerResolver: settingsSvc.ResolveThreatScanner,
+		EnableWebhooks:  cfg.EnableWebhooks,
 		Logger:          logger,
+	}
+	webhookDispatcher := &webhooks.Dispatcher{
+		Pool:    pool,
+		Cipher:  cipher,
+		Enabled: cfg.EnableWebhooks,
+		Logger:  logger,
 	}
 	billingReconciler := &moderation.BillingReconciler{
 		Pool:      pool,
@@ -251,8 +263,10 @@ func main() {
 		EdgeProbeURL: strings.TrimSpace(os.Getenv("STATUS_PROBE_EDGE_URL")),
 	}
 
-	// 启动 outbox 异步消费循环（每 300ms 轮询一次，FOR UPDATE SKIP LOCKED 短租约）
+	// 启动 outbox 核心异步消费循环（排除 webhook.dispatch，与外部回调投递隔离）
 	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, billingReconciler, exportWorker, logger)
+	// 启动独立 Webhook 投递消费循环（每端点独立重试与退避，绝不阻塞邮件/审核等核心任务）
+	go runWebhookDispatchLoop(ctx, pool, webhookDispatcher, logger)
 	go runExpiredUploadCleanupLoop(ctx, fileWorker, logger)
 	go runBillingReconcileLoop(ctx, billingReconciler, logger)
 	go runDomainCertCheckLoop(ctx, domainCertChecker, logger)
@@ -331,7 +345,7 @@ func runOutboxLoop(ctx context.Context, pool *pgxpool.Pool, mailW *messaging.Wor
 		case <-ticker.C:
 			var records []outbox.Record
 			err := tx.WithTx(ctx, pool, func(pgtx pgx.Tx) error {
-				batch, err := outbox.ClaimBatch(ctx, pgtx, 20, 30*time.Second)
+				batch, err := outbox.ClaimBatchExcludingTopics(ctx, pgtx, []string{webhooks.TopicDispatch}, 20, 30*time.Second)
 				if err != nil {
 					return err
 				}
@@ -443,6 +457,46 @@ func extractHosts(origins ...string) []string {
 		}
 	}
 	return hosts
+}
+
+func runWebhookDispatchLoop(ctx context.Context, pool *pgxpool.Pool, dispatcher *webhooks.Dispatcher, logger *slog.Logger) {
+	ticker := time.NewTicker(300 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			var records []outbox.Record
+			err := tx.WithTx(ctx, pool, func(pgtx pgx.Tx) error {
+				batch, err := outbox.ClaimBatchForTopics(ctx, pgtx, []string{webhooks.TopicDispatch}, 20, 30*time.Second)
+				if err != nil {
+					return err
+				}
+				records = batch
+				return nil
+			})
+			if err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("抢占 Webhook outbox 批次失败", slog.String("error", err.Error()))
+				}
+				continue
+			}
+
+			for _, rec := range records {
+				if handleErr := dispatcher.HandleOutbox(ctx, rec); handleErr != nil {
+					_ = outbox.MarkFailed(ctx, pool, rec.ID, "dispatch_internal_error", 5*time.Second)
+					logger.Warn("Webhook 投递调度异常，已安排重试",
+						slog.String("event_id", rec.ID.String()),
+						slog.String("business_key", rec.BusinessKey),
+						slog.Int("attempts", rec.Attempts),
+						slog.String("error", truncateErr(handleErr.Error())),
+					)
+				}
+			}
+		}
+	}
 }
 
 func runExpiredUploadCleanupLoop(ctx context.Context, fileW *moderation.FileWorker, logger *slog.Logger) {
