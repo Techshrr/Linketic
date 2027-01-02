@@ -1,0 +1,16 @@
+# 仅排除开发期基线、历史档案、补丁、归档与日志；完整保留 Dockerfile COPY 所需源码、dist、compliance、product、db 与 ops/docker。
+.git
+.github
+.local
+.venv
+node_modules
+qa/scope
+archive
+dist
+*.patch
+*.zip
+*.tar.gz
+*.tgz
+*.log
+.env
+.env.*

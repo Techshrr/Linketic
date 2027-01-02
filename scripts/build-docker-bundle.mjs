@@ -379,6 +379,12 @@ function assertSafeBundle(dir) {
     /\.key$/i,
     /\.pfx$/i,
     /backup_codes/i,
+    /\/qa\/scope(?:\/|$)/i,
+    /\.patch$/i,
+    /\.zip$/i,
+    /\.tar\.gz$/i,
+    /\.tgz$/i,
+    /\.log$/i,
   ];
   const secretLeakPatterns = [
     /sk_live_[A-Za-z0-9]{10,}/,

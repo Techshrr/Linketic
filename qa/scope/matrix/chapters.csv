@@ -1,0 +1,27 @@
+﻿编号,基线路径,行数,章节,关联任务示例
+D01,docs/01-charter.md,29,01　立项书与产品边界,Q01 Q02 Q03 Q13
+D02,docs/02-delivery.md,24,02　开发任务与放行标准,Q01 Q12 Q14
+D03,docs/03-architecture.md,20,03　技术选型与工程结构,E06 E08 P02 P03 P05
+D04,docs/04-design.md,19,04　交互、视觉、组件与图标,B01 B09 Q02
+D05,docs/05-website.md,21,05　官网、增长入口与访客页面,Q02 Q11
+D06,docs/06-dashboard.md,20,06　用户控制台页面与状态,Q03 Q04 Q05 Q06 Q07
+D07,docs/07-identity.md,35,07　注册、登录、第三方身份与恢复,I01–05 E01–05
+D08,docs/08-workspaces.md,19,08　多租户、权限与数据隔离,E05 Q03
+D09,docs/09-links.md,20,09　统一资源、短网址和二维码,R01–09 Q04
+D10,docs/10-files.md,16,10　文件、图床与直链,C02–05 P01 Q05
+D11,docs/11-text.md,7,11　文本、代码与单次分享,Q06
+D12,docs/12-bio.md,15,12　个人主页编辑器与发布,B01–09 Q07
+D13,docs/13-analytics.md,15,13　事件管道、报表与隐私,R08 R09 Q09
+D14,docs/14-domains.md,11,14　自定义域名与区域部署,E08 F05 Q08
+D15,docs/15-edge.md,18,15　网关、访问策略与内容安全,R01–08 Q08
+D16,docs/16-api.md,26,16　HTTP 契约与开发者接口,C01 W01–04 Q12
+D17,docs/17-data.md,36,17　存储关系、事务与清理,P01 F06 Q12
+D18,docs/18-billing.md,24,18　套餐、用量、结账与退款,F01–07
+D19,docs/19-messaging.md,9,19　事务邮件与通知中心,I01 W01 Q11
+D20,docs/20-admin.md,19,20　平台运营后台与处置流程,Q10 F02 W03
+D21,docs/21-privacy.md,19,21　法律、隐私与数据生命周期,I04 E06 Q11
+D22,docs/22-operations.md,28,22　分环境部署、监控和灾备,P01–05 Q14
+D23,docs/23-ci.md,11,23　工程质量与持续集成,Q12 Q14
+D24,docs/24-acceptance.md,19,24　验收策略和证据,Q12 Q13
+D25,docs/25-release.md,35,25　上线前决策与放行清单,Q11 Q14
+D26,docs/26-roadmap.md,16,26　后续功能与原立项范围对照,R B W C I E P X F

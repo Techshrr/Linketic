@@ -510,6 +510,34 @@ function checkArchiveRenderSiteProd(nativeTar, targetImage = "") {
   }
 }
 
+function checkArchiveExcludedContent(archivePath, label) {
+  if (!fs.existsSync(archivePath)) {
+    return { ok: false, errors: [`缺少发行归档，无法核验排除规则：${archivePath}`] };
+  }
+  const listing = spawnSync("tar", ["-tzf", archivePath], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (listing.status !== 0) {
+    return {
+      ok: false,
+      errors: [`读取归档清单失败 (${label})：${(listing.stderr || listing.stdout || "").trim()}`],
+    };
+  }
+  const forbiddenRe = /(?:^|\/)qa\/scope(?:\/|$)|\.(?:patch|zip|tar\.gz|tgz|log)$/i;
+  const hits = String(listing.stdout || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/^\.\//, ""))
+    .filter((entry) => entry && forbiddenRe.test(entry));
+  if (hits.length > 0) {
+    return {
+      ok: false,
+      errors: [`发行归档包含禁止条目 (${label})：${hits.slice(0, 10).join(", ")}`],
+    };
+  }
+  return { ok: true, errors: [] };
+}
+
 function checkRightsInventory(nativeTar, dockerBundleTar) {
   const pyBin = resolvePythonBin();
   if (!pyBin) {
@@ -609,6 +637,12 @@ async function main() {
   const archRenderRes = checkArchiveRenderSiteProd(nativeTar, targetImage);
   record("archive-render-site-prod", archRenderRes.ok, archRenderRes.errors, `${path.basename(nativeTar)}:render-site(3 rounds)`);
 
+  const nativeExclRes = checkArchiveExcludedContent(nativeTar, path.basename(nativeTar));
+  record("native-archive-exclusions", nativeExclRes.ok, nativeExclRes.errors, `${path.basename(nativeTar)}:exclude(qa/scope,patch,archive,log)`);
+
+  const bundleExclRes = checkArchiveExcludedContent(dockerBundleTar, path.basename(dockerBundleTar));
+  record("docker-bundle-exclusions", bundleExclRes.ok, bundleExclRes.errors, `${path.basename(dockerBundleTar)}:exclude(qa/scope,patch,archive,log)`);
+
   // 5. 线上部署 URL 核验（可选）
   if (opts.liveUrl) {
     const urlRes = runSyncCheck([...commonSyncArgs, "--check-url", opts.liveUrl]);
@@ -671,6 +705,7 @@ export {
   buildExpectedImageRightsMap,
   buildRenderSiteProdProbeScript,
   buildRightsProbeScript,
+  checkArchiveExcludedContent,
   checkArchiveRenderSiteProd,
   checkImageRenderSiteProd,
   compareImageRightsOutput,

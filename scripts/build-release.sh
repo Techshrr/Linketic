@@ -274,6 +274,14 @@ if [[ "$INCLUDE_STATIC" -eq 1 && "$(uname -s)" == "Linux" ]]; then
   fi
 fi
 
+# 安全门禁：禁止 qa/scope、补丁、压缩包或临时日志混入原生发行包暂存区
+FORBIDDEN_HITS="$(find "$STAGE" \( -path '*/qa/scope' -o -path '*/qa/scope/*' -o -name '*.patch' -o -name '*.zip' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.log' \) -print | head -n 20 || true)"
+if [[ -n "$FORBIDDEN_HITS" ]]; then
+  echo "错误：安全阻断，发行包暂存区包含禁止条目（qa/scope、补丁、压缩包或日志）：" >&2
+  echo "$FORBIDDEN_HITS" >&2
+  exit 1
+fi
+
 ARCHIVE="$OUT_DIR/linketic-v${VERSION}-linux-amd64.tar.gz"
 tar -czf "$ARCHIVE" -C "$STAGE" .
 if [[ "$RELEASE_MODE" -eq 1 && "$INCLUDE_STATIC" -eq 1 ]]; then
