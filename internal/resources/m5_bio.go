@@ -26,6 +26,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/settings"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 // Bio 相关常量与校验规则（严格对齐 contracts/schemas/Bio.json 与 docs/12-bio.md）。
@@ -598,6 +599,19 @@ func (s *Service) handleCreateBio(w http.ResponseWriter, r *http.Request, rawBod
 				Event: "bio.created", ObjectKind: "resource", ObjectID: &resID, RequestID: reqID,
 				Facts: map[string]any{"root": isRoot, "preset": bioDoc.Theme.PresetID},
 			})
+			if err := s.emitResourceWebhook(r.Context(), pgtx, wid, webhooks.EventResourceCreated, webhooks.ResourceCreatedKey(resID), map[string]any{
+				"event":         webhooks.EventResourceCreated,
+				"workspace_id":  wid.String(),
+				"resource_id":   resID.String(),
+				"resource_type": "bio",
+				"status":        "draft",
+				"review":        "pending",
+				"version":       1,
+				"slug":          chosenSlug,
+				"occurred_at":   createdAt.UTC().Format(time.RFC3339),
+			}); err != nil {
+				return err
+			}
 
 			shortURL := s.buildShortURL(domHost, chosenSlug)
 			if isRoot {

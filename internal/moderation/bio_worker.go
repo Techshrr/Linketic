@@ -21,6 +21,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 // BioPublishPayload 对应 outbox 中 topic="bio.publish" 的载荷结构（与 #110 对齐）。
@@ -67,6 +68,7 @@ type BioWorker struct {
 	Redis           *goredis.Client
 	Scanner         threat.Scanner
 	ScannerResolver func(ctx context.Context) (threat.Scanner, string, error)
+	EnableWebhooks  bool
 	Logger          *slog.Logger
 }
 
@@ -407,6 +409,18 @@ func (w *BioWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 					"scanned_urls":  len(outcomes),
 				},
 			})
+			if err := webhooks.EnqueueEvent(ctx, pgtx, w.EnableWebhooks, wsID, webhooks.EventResourceUpdated, webhooks.ResourceUpdatedPolicyKey(resID, newPolicyVer), map[string]any{
+				"event":          webhooks.EventResourceUpdated,
+				"workspace_id":   wsID.String(),
+				"resource_id":    resID.String(),
+				"resource_type":  "bio",
+				"status":         newState,
+				"review":         "approved",
+				"version":        newVersion,
+				"policy_version": newPolicyVer,
+			}); err != nil {
+				return err
+			}
 
 		case threat.VerdictBlocked:
 			if hadLive {

@@ -25,6 +25,7 @@ import (
 	"github.com/linketic/linketic/internal/platform/outbox"
 	"github.com/linketic/linketic/internal/platform/tx"
 	"github.com/linketic/linketic/internal/resources"
+	"github.com/linketic/linketic/internal/webhooks"
 )
 
 const fileScanSampleBytes = 64 * 1024
@@ -53,6 +54,7 @@ type FileWorker struct {
 	Cipher          *crypto.Cipher
 	AppOrigin       string
 	WebOrigin       string
+	EnableWebhooks  bool
 	Logger          *slog.Logger
 }
 
@@ -260,12 +262,32 @@ func (w *FileWorker) HandleOutbox(ctx context.Context, rec outbox.Record) error 
 					return err
 				}
 			}
+			if err := webhooks.EnqueueEvent(ctx, pgtx, w.EnableWebhooks, wsID, webhooks.EventFileScanned, webhooks.FileScannedKey(fileID), map[string]any{
+				"event":        webhooks.EventFileScanned,
+				"workspace_id": wsID.String(),
+				"file_id":      fileID.String(),
+				"media_type":   dbMediaType,
+				"size_bytes":   dbSize,
+				"scan":         "clean",
+			}); err != nil {
+				return err
+			}
 		case filescan.VerdictRejected:
 			noticeKey = "file_scan_rejected"
 			if reserveKey != "" && reservePeriod != "" {
 				if err := finalizeBytesReservation(ctx, pgtx, wsID, dbUploadID, fileID, reservePeriod, dbSize, false); err != nil {
 					return err
 				}
+			}
+			if err := webhooks.EnqueueEvent(ctx, pgtx, w.EnableWebhooks, wsID, webhooks.EventFileRejected, webhooks.FileRejectedKey(fileID), map[string]any{
+				"event":        webhooks.EventFileRejected,
+				"workspace_id": wsID.String(),
+				"file_id":      fileID.String(),
+				"media_type":   dbMediaType,
+				"size_bytes":   dbSize,
+				"scan":         "rejected",
+			}); err != nil {
+				return err
 			}
 			// 校验可选通知偏好（resource_moderation）并幂等入队 scan_rejected 邮件
 			if w.Cipher != nil {
