@@ -45,6 +45,8 @@ type Event struct {
 	UTMContent    string `json:"utm_content"`
 	UTMTerm       string `json:"utm_term"`
 	Variant       string `json:"variant"`
+	RouteKind     string `json:"route_kind,omitempty"`
+	RuleVersion   uint64 `json:"rule_version,omitempty"`
 	IsBot         uint8  `json:"is_bot"`
 	IsTest        uint8  `json:"is_test"`
 	ServedBytes   uint64 `json:"served_bytes"`

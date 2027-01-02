@@ -39,6 +39,20 @@ import { buildScopePrefix, useScope } from "../lib/scope";
 import { formatDateTime, getResourceStatusMeta } from "../lib/resourceStatus";
 import { formatReviewZh, getEdgeTestUrl } from "../lib/meta";
 import { mergeRoutingRulesUtm, utmFormFromFields } from "../lib/utmAndHooks";
+import {
+  buildSmartRoutingPatch,
+  createEmptySmartRoutingForm,
+  fetchRoutingCapabilities,
+  hasArchivedSmartRules,
+  moveGeoRule,
+  parsePassthroughKeys,
+  previewResourceRoute,
+  smartRoutingFormFromRules,
+  sumAbWeights,
+  validateAbVariants,
+  type RoutingPreviewResult,
+  type SmartRoutingFormState,
+} from "../lib/apiRouting";
 
 function toLocalDatetimeInputValue(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -112,6 +126,13 @@ export function ResourceDetailPage() {
     enabled: Boolean(user && wid),
   });
 
+  const routingCapsQuery = useQuery({
+    queryKey: [...basePrefix, "routing-capabilities"],
+    queryFn: ({ signal }) => fetchRoutingCapabilities(wid as string, signal),
+    enabled: Boolean(user && wid),
+    staleTime: 30_000,
+  });
+
   const resource = detailQuery.data?.data;
   const etag = detailQuery.data?.etag ?? "";
 
@@ -130,6 +151,16 @@ export function ResourceDetailPage() {
   const [utmCampaign, setUtmCampaign] = useState("");
   const [utmTerm, setUtmTerm] = useState("");
   const [utmContent, setUtmContent] = useState("");
+  const [smartOpen, setSmartOpen] = useState(false);
+  const [smartForm, setSmartForm] = useState<SmartRoutingFormState>(() => createEmptySmartRoutingForm());
+
+  const [simDevice, setSimDevice] = useState("");
+  const [simCountry, setSimCountry] = useState("JP");
+  const [simRegion, setSimRegion] = useState("");
+  const [simBucket, setSimBucket] = useState("10");
+  const [simLoading, setSimLoading] = useState(false);
+  const [simResult, setSimResult] = useState<RoutingPreviewResult | null>(null);
+  const [simError, setSimError] = useState<string | null>(null);
 
   const [addrDomainId, setAddrDomainId] = useState("");
   const [addrSlug, setAddrSlug] = useState("");
@@ -167,6 +198,11 @@ export function ResourceDetailPage() {
     setUtmCampaign(utmForm.campaign);
     setUtmTerm(utmForm.term);
     setUtmContent(utmForm.content);
+    const rulesObj = resource.routing_rules as Record<string, unknown> | undefined;
+    setSmartForm(smartRoutingFormFromRules(rulesObj));
+    if (hasArchivedSmartRules(rulesObj)) {
+      setSmartOpen(true);
+    }
     setAddrDomainId(resource.domain_id);
   }, [resource?.id, resource?.version]);
 
@@ -308,7 +344,7 @@ export function ResourceDetailPage() {
     patch.active_from = activeFrom ? new Date(activeFrom).toISOString() : null;
     patch.expires_at = expiresAt ? new Date(expiresAt).toISOString() : null;
     patch.max_clicks = maxClicks.trim() ? Number(maxClicks.trim()) : null;
-    patch.routing_rules = mergeRoutingRulesUtm(
+    const mergedBase = mergeRoutingRulesUtm(
       resource.routing_rules as Record<string, unknown> | undefined,
       {
         source: utmSource,
@@ -321,8 +357,28 @@ export function ResourceDetailPage() {
         httpStatus: httpStatus === "307" ? 307 : 302,
         fallbackUrl,
       },
-    ) as Parameters<typeof patchResource>[3]["routing_rules"];
-    await applyPatch(patch, "访问与路由设置已保存。");
+    );
+    // 清理旧的高级分流键后再按当前表单写入，保留 social_og 等未编辑字段
+    delete mergedBase.smart_enabled;
+    delete mergedBase.mobile_deep_links;
+    delete mergedBase.geo_targets;
+    delete mergedBase.ab_testing;
+    delete mergedBase.passthrough_keys;
+    delete mergedBase.attribution_window_days;
+    const smartBuilt = buildSmartRoutingPatch(smartForm);
+    if (smartBuilt.error) {
+      setSmartOpen(true);
+      setFeedback({ tone: "danger", text: smartBuilt.error });
+      return;
+    }
+    Object.assign(mergedBase, smartBuilt.patch);
+    patch.routing_rules = mergedBase as Parameters<typeof patchResource>[3]["routing_rules"];
+    await applyPatch(
+      patch,
+      smartForm.smartEnabled
+        ? "访问与智能分流策略已保存（若修改了分流规则，将重新审核后生效）。"
+        : "访问与路由设置已保存。",
+    );
   };
 
   const handleChangeAddress = async (event: FormEvent) => {
@@ -744,11 +800,233 @@ export function ResourceDetailPage() {
                   </Field>
                 </div>
 
+                {hasArchivedSmartRules(resource.routing_rules as Record<string, unknown> | undefined) ? (
+                  <Alert tone="warn" title="检测到历史存档分流规则（未自动生效）">
+                    该资源存在旧版本保存的设备/地域/A/B 或透传规则，但尚未显式启用。为保护存量流量，系统当前不会按旧规则改投；请先核对规则并模拟预览，确认后勾选下方「显式启用智能分流」保存（需重新审核）。
+                  </Alert>
+                ) : null}
+
+                <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                  <button
+                    type="button"
+                    aria-expanded={smartOpen}
+                    onClick={() => setSmartOpen((prev) => !prev)}
+                    className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold text-[var(--fg)]"
+                  >
+                    <span>高级智能分流（设备 / 地域 / A/B / 参数透传）</span>
+                    <span className="text-xs font-normal text-[var(--muted)]">{smartOpen ? "收起" : "展开"}</span>
+                  </button>
+
+                  {smartOpen ? (
+                    <div className="space-y-4 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-4">
+                      {routingCapsQuery.data && !routingCapsQuery.data.smart_routing_enabled ? (
+                        <Alert tone="warn" title="当前不可启用智能分流">
+                          {routingCapsQuery.data.reason || "当前平台未开启智能分流或工作空间套餐不含此权益。"}
+                        </Alert>
+                      ) : null}
+
+                      <label className="flex cursor-pointer items-start gap-2 text-sm text-[var(--fg)]">
+                        <input
+                          type="checkbox"
+                          className="mt-1 h-4 w-4 accent-[var(--brand)]"
+                          disabled={!canEdit}
+                          checked={smartForm.smartEnabled}
+                          onChange={(e) => setSmartForm((prev) => ({ ...prev, smartEnabled: e.target.checked }))}
+                        />
+                        <span>显式启用智能分流规则（设备优先，再地域首条，再 A/B 权重，最后默认地址）</span>
+                      </label>
+
+                      <div className="space-y-2">
+                        <div className="text-xs font-medium text-[var(--fg)]">设备分流（仅 HTTPS，未知设备如平板将继续匹配地域）</div>
+                        <div className="grid gap-2.5 sm:grid-cols-3">
+                          <Field label="iOS">
+                            {(props) => <TextInput {...props} type="url" disabled={!canEdit} placeholder="https://ios.example.com" value={smartForm.iosUrl} onChange={(e) => setSmartForm((prev) => ({ ...prev, iosUrl: e.target.value }))} />}
+                          </Field>
+                          <Field label="Android">
+                            {(props) => <TextInput {...props} type="url" disabled={!canEdit} placeholder="https://android.example.com" value={smartForm.androidUrl} onChange={(e) => setSmartForm((prev) => ({ ...prev, androidUrl: e.target.value }))} />}
+                          </Field>
+                          <Field label="桌面端">
+                            {(props) => <TextInput {...props} type="url" disabled={!canEdit} placeholder="https://desktop.example.com" value={smartForm.desktopUrl} onChange={(e) => setSmartForm((prev) => ({ ...prev, desktopUrl: e.target.value }))} />}
+                          </Field>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-[var(--fg)]">地域分流（严格按顺序只取首条匹配）</span>
+                          {canEdit ? (
+                            <Button type="button" size="sm" variant="secondary" onClick={() => setSmartForm((prev) => ({ ...prev, geoRules: [...prev.geoRules, { countriesText: "", regionsText: "", url: "" }] }))}>
+                              添加地域规则
+                            </Button>
+                          ) : null}
+                        </div>
+                        {smartForm.geoRules.map((row, idx) => (
+                          <div key={idx} className="space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] p-3">
+                            <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
+                              <span className="lk-tabular">规则 #{idx + 1}</span>
+                              {canEdit ? (
+                                <div className="flex items-center gap-1">
+                                  <Button type="button" size="sm" variant="ghost" disabled={idx === 0} onClick={() => setSmartForm((prev) => ({ ...prev, geoRules: moveGeoRule(prev.geoRules, idx, -1) }))}>上移</Button>
+                                  <Button type="button" size="sm" variant="ghost" disabled={idx === smartForm.geoRules.length - 1} onClick={() => setSmartForm((prev) => ({ ...prev, geoRules: moveGeoRule(prev.geoRules, idx, 1) }))}>下移</Button>
+                                  <Button type="button" size="sm" variant="ghost" onClick={() => setSmartForm((prev) => ({ ...prev, geoRules: prev.geoRules.filter((_, i) => i !== idx) }))}>删除</Button>
+                                </div>
+                              ) : null}
+                            </div>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              <TextInput disabled={!canEdit} placeholder="国家代码，如 CN, JP" value={row.countriesText} onChange={(e) => setSmartForm((prev) => ({ ...prev, geoRules: prev.geoRules.map((g, i) => (i === idx ? { ...g, countriesText: e.target.value } : g)) }))} />
+                              <TextInput disabled={!canEdit} placeholder="可选地区，如 上海, 13" value={row.regionsText} onChange={(e) => setSmartForm((prev) => ({ ...prev, geoRules: prev.geoRules.map((g, i) => (i === idx ? { ...g, regionsText: e.target.value } : g)) }))} />
+                            </div>
+                            <TextInput disabled={!canEdit} type="url" placeholder="https://geo.example.com" value={row.url} onChange={(e) => setSmartForm((prev) => ({ ...prev, geoRules: prev.geoRules.map((g, i) => (i === idx ? { ...g, url: e.target.value } : g)) }))} />
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--fg)]">
+                          <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" disabled={!canEdit} checked={smartForm.abEnabled} onChange={(e) => setSmartForm((prev) => ({ ...prev, abEnabled: e.target.checked }))} />
+                          <span>开启 A/B 权重分流（2–5 个分支，权重总和必须为 100%）</span>
+                        </label>
+                        {smartForm.abEnabled ? (() => {
+                          const abCheck = validateAbVariants(smartForm.abVariants);
+                          const weightSum = sumAbWeights(smartForm.abVariants);
+                          return (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span className={weightSum === 100 ? "lk-tabular text-[var(--ok)]" : "lk-tabular text-[var(--danger)]"}>
+                                  权重汇总：{weightSum}%{abCheck.error ? ` · ${abCheck.error}` : " · 校验通过"}
+                                </span>
+                                {canEdit && smartForm.abVariants.length < 5 ? (
+                                  <Button type="button" size="sm" variant="secondary" onClick={() => setSmartForm((prev) => ({ ...prev, abVariants: [...prev.abVariants, { key: `v${prev.abVariants.length + 1}`, weight: "10", url: "" }] }))}>
+                                    新增分支
+                                  </Button>
+                                ) : null}
+                              </div>
+                              {smartForm.abVariants.map((v, idx) => (
+                                <div key={idx} className="grid gap-2 sm:grid-cols-[88px_76px_1fr_auto]">
+                                  <TextInput disabled={!canEdit} placeholder="键名" value={v.key} onChange={(e) => setSmartForm((prev) => ({ ...prev, abVariants: prev.abVariants.map((it, i) => (i === idx ? { ...it, key: e.target.value } : it)) }))} />
+                                  <TextInput disabled={!canEdit} type="number" min="1" max="100" placeholder="权重" value={v.weight} onChange={(e) => setSmartForm((prev) => ({ ...prev, abVariants: prev.abVariants.map((it, i) => (i === idx ? { ...it, weight: e.target.value } : it)) }))} />
+                                  <TextInput disabled={!canEdit} type="url" placeholder="https://variant.example.com" value={v.url} onChange={(e) => setSmartForm((prev) => ({ ...prev, abVariants: prev.abVariants.map((it, i) => (i === idx ? { ...it, url: e.target.value } : it)) }))} />
+                                  {canEdit ? (
+                                    <Button type="button" size="sm" variant="ghost" disabled={smartForm.abVariants.length <= 2} onClick={() => setSmartForm((prev) => ({ ...prev, abVariants: prev.abVariants.filter((_, i) => i !== idx) }))}>删</Button>
+                                  ) : null}
+                                </div>
+                              ))}
+                              <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--muted)]">
+                                <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-[var(--brand)]" disabled={!canEdit} checked={smartForm.abStickyCookie} onChange={(e) => setSmartForm((prev) => ({ ...prev, abStickyCookie: e.target.checked }))} />
+                                <span>仅在访客授予偏好同意时写入 host-only 黏性 Cookie（撤回偏好或变更策略版本后立即失效）</span>
+                              </label>
+                            </div>
+                          );
+                        })() : null}
+                      </div>
+
+                      {(() => {
+                        const ptCheck = parsePassthroughKeys(smartForm.passthroughKeysText);
+                        return (
+                          <Field
+                            label="参数透传白名单 passthrough_keys（默认不透传）"
+                            error={ptCheck.error ?? undefined}
+                            help="显式 UTM 模板始终优先，自动拦截 token/password/secret/session/cookie/key/code/auth/sig 等敏感键"
+                          >
+                            {(props) => (
+                              <TextInput {...props} disabled={!canEdit} placeholder="例如：channel, ref_id" value={smartForm.passthroughKeysText} onChange={(e) => setSmartForm((prev) => ({ ...prev, passthroughKeysText: e.target.value }))} />
+                            )}
+                          </Field>
+                        );
+                      })()}
+
+                      <Field label="转化归因窗口（天，1–365）">
+                        {(props) => (
+                          <TextInput {...props} disabled={!canEdit} type="number" min="1" max="365" value={smartForm.attributionWindowDays} onChange={(e) => setSmartForm((prev) => ({ ...prev, attributionWindowDays: e.target.value }))} />
+                        )}
+                      </Field>
+                    </div>
+                  ) : null}
+                </div>
+
                 <div>
                   <Button type="submit" variant="primary" disabled={!canEdit} pending={actionPending}>
                     保存访问与路由策略
                   </Button>
                 </div>
+
+                {/* 路由模拟预览（不扣配额、不记录流量） */}
+                {isUrlResource ? (
+                  <div className="space-y-3 border-t border-[var(--line)] pt-5">
+                    <div>
+                      <h3 className="text-sm font-semibold text-[var(--fg)]">路由模拟预览</h3>
+                      <p className="text-xs text-[var(--muted)]">使用当前已保存且通过审核的策略模拟命中结果，不会消耗访问次数或写入统计事件。</p>
+                    </div>
+                    <div className="grid gap-2.5 sm:grid-cols-4">
+                      <Field label="模拟设备">
+                        {(props) => (
+                          <Select {...props} value={simDevice} onChange={(e) => setSimDevice(e.target.value)}>
+                            <option value="">未知 / 不指定</option>
+                            <option value="ios">iOS</option>
+                            <option value="android">Android</option>
+                            <option value="desktop">桌面端</option>
+                            <option value="tablet">平板（未知）</option>
+                          </Select>
+                        )}
+                      </Field>
+                      <Field label="模拟国家代码">
+                        {(props) => <TextInput {...props} placeholder="JP" value={simCountry} onChange={(e) => setSimCountry(e.target.value.toUpperCase())} />}
+                      </Field>
+                      <Field label="模拟地区代码">
+                        {(props) => <TextInput {...props} placeholder="13 / 上海" value={simRegion} onChange={(e) => setSimRegion(e.target.value)} />}
+                      </Field>
+                      <Field label="模拟桶号（0–99）">
+                        {(props) => <TextInput {...props} type="number" min="0" max="99" value={simBucket} onChange={(e) => setSimBucket(e.target.value)} />}
+                      </Field>
+                    </div>
+                    <div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        pending={simLoading}
+                        onClick={() => {
+                          setSimError(null);
+                          setSimResult(null);
+                          const bucketTrim = simBucket.trim();
+                          let bucketVal: number | undefined;
+                          if (bucketTrim) {
+                            const n = Number(bucketTrim);
+                            if (!Number.isInteger(n) || n < 0 || n >= 100) {
+                              setSimError("模拟桶号须为 0–99 的整数。");
+                              return;
+                            }
+                            bucketVal = n;
+                          }
+                          setSimLoading(true);
+                          void previewResourceRoute(wid, resource.id, {
+                            ...(simDevice ? { device: simDevice } : {}),
+                            ...(simCountry.trim() ? { country: simCountry.trim() } : {}),
+                            ...(simRegion.trim() ? { region: simRegion.trim() } : {}),
+                            ...(bucketVal !== undefined ? { bucket: bucketVal } : {}),
+                          })
+                            .then((res) => setSimResult(res))
+                            .catch((err) => setSimError(formatApiError(err)))
+                            .finally(() => setSimLoading(false));
+                        }}
+                      >
+                        模拟命中结果
+                      </Button>
+                    </div>
+                    {simError ? <Alert tone="danger">{simError}</Alert> : null}
+                    {simResult ? (
+                      <Alert tone="info" title="模拟命中解释">
+                        <div className="space-y-1 text-xs">
+                          <div>命中类型：<span className="lk-mono font-medium">{simResult.kind ?? "default"}</span> · 规则：<span className="lk-mono">{simResult.rule ?? "default"}</span>{typeof simResult.geo_index === "number" && simResult.geo_index >= 0 ? ` · 地域索引 #${simResult.geo_index + 1}` : ""}{simResult.variant ? ` · 分支：${simResult.variant}` : ""}</div>
+                          {simResult.reason ? <div>原因：{simResult.reason}</div> : null}
+                          {simResult.target_url || simResult.url ? (
+                            <div className="lk-mono break-all">目标：{simResult.target_url ?? simResult.url}</div>
+                          ) : null}
+                        </div>
+                      </Alert>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             </section>
           </form>

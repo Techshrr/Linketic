@@ -36,7 +36,7 @@ const (
 	maxL1RouteEntries        = 20000
 	maxL1DomainEntries       = 5000
 	redisKeyPrefix           = "lk:edge:route:"
-	currentRouteCacheVersion = 2
+	currentRouteCacheVersion = 3
 )
 
 // SocialOG 表示公开且获准展示给预览机器人的 OG 元数据。
@@ -47,12 +47,19 @@ type SocialOG struct {
 	Approved    bool   `json:"approved,omitempty"`
 }
 
-// RoutingConfig 解析 resources.routing jsonb 中与边缘分发有关的字段。
+// RoutingConfig 解析 resources.routing jsonb 中与边缘分发有关的字段（v3 支持设备/地域/A/B/透传/归因窗口）。
 type RoutingConfig struct {
-	UTM                   *resources.UTMFields `json:"utm,omitempty"`
-	HTTPStatus            int                  `json:"http_status,omitempty"`
-	ExpirationFallbackURL string               `json:"expiration_fallback_url,omitempty"`
-	SocialOG              SocialOG             `json:"social_og,omitempty"`
+	UTM                   *resources.UTMFields        `json:"utm,omitempty"`
+	HTTPStatus            int                         `json:"http_status,omitempty"`
+	ExpirationFallbackURL string                      `json:"expiration_fallback_url,omitempty"`
+	SocialOG              SocialOG                    `json:"social_og,omitempty"`
+	PassthroughKeys       []string                    `json:"passthrough_keys,omitempty"`
+	MobileDeepLinks       *resources.RoutingDevices   `json:"mobile_deep_links,omitempty"`
+	GeoTargets            []resources.RoutingGeo      `json:"geo_targets,omitempty"`
+	ABTesting             *resources.RoutingABTesting `json:"ab_testing,omitempty"`
+	SmartEnabled          bool                        `json:"smart_enabled,omitempty"`
+	RuleVersion           int64                       `json:"rule_version,omitempty"`
+	AttributionWindowDays int                         `json:"attribution_window_days,omitempty"`
 }
 
 // DomainEntry 表示域名级元数据快照（独立于具体 slug 缓存）。
@@ -73,6 +80,7 @@ type RouteEntry struct {
 	ResourceID       string        `json:"resource_id,omitempty"`
 	WorkspaceID      string        `json:"workspace_id,omitempty"`
 	RetentionDays    int           `json:"retention_days,omitempty"`
+	SmartAllowed     bool          `json:"smart_allowed,omitempty"`
 	Kind             string        `json:"kind,omitempty"`
 	DomainID         string        `json:"domain_id,omitempty"`
 	Hostname         string        `json:"hostname,omitempty"`
@@ -146,11 +154,16 @@ type Service struct {
 	l1Dom              map[string]l1DomainItem
 	resToKeys          map[string]map[string]struct{}
 	domToKeys          map[string]map[string]struct{}
+	wsToKeys           map[string]map[string]struct{}
 	domIDToHost        map[string]string
 	lastSyncAt         time.Time
 	lastOffsetSeq      int64
 	simulatedDown      bool
 	simulatedDownUntil time.Time
+
+	smartToggleMu      sync.RWMutex
+	smartToggleCached  bool
+	smartToggleExpires time.Time
 }
 
 // ResolvePolicyLease 从环境变量 EDGE_POLICY_LEASE_MS 解析策略新鲜租约（默认 3s）。
@@ -189,6 +202,7 @@ func NewService(pool *pgxpool.Pool, rdb *goredis.Client, cfg config.Config, logg
 		l1Dom:             make(map[string]l1DomainItem),
 		resToKeys:         make(map[string]map[string]struct{}),
 		domToKeys:         make(map[string]map[string]struct{}),
+		wsToKeys:          make(map[string]map[string]struct{}),
 		domIDToHost:       make(map[string]string),
 	}
 }
@@ -270,8 +284,10 @@ func (s *Service) SyncChanges(ctx context.Context) error {
 	maxSeq := lastSeq
 	var invResources []string
 	var invDomains []string
+	var invWorkspaces []string
 	resSeen := make(map[string]struct{})
 	domSeen := make(map[string]struct{})
+	wsSeen := make(map[string]struct{})
 
 	// 最多连续拉取 10 批（2000 条），确保断线重连后迅速补齐
 	for batch := 0; batch < 10; batch++ {
@@ -311,6 +327,11 @@ func (s *Service) SyncChanges(ctx context.Context) error {
 					domSeen[idStr] = struct{}{}
 					invDomains = append(invDomains, idStr)
 				}
+			case "workspace":
+				if _, ok := wsSeen[idStr]; !ok {
+					wsSeen[idStr] = struct{}{}
+					invWorkspaces = append(invWorkspaces, idStr)
+				}
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -329,6 +350,9 @@ func (s *Service) SyncChanges(ctx context.Context) error {
 	}
 	for _, domID := range invDomains {
 		s.invalidateDomain(ctx, domID)
+	}
+	for _, wsID := range invWorkspaces {
+		s.invalidateWorkspace(ctx, wsID)
 	}
 
 	if _, err := s.Pool.Exec(ctx, `
@@ -690,16 +714,16 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	redirectCode := entry.Routing.HTTPStatus
-	if redirectCode != http.StatusTemporaryRedirect {
-		redirectCode = http.StatusFound
-	}
+	dec := s.resolveRouteTarget(r, w, entry, "", r.Method == http.MethodGet && !isBot)
 	if r.Method == http.MethodGet {
-		s.emitAnalyticsEventWithOutcome(r, entry, "click", uint16(redirectCode), "ok_redirect", isBot, 0, "")
+		s.emitRoutingAnalyticsEvent(r, entry, "click", uint16(dec.RedirectCode), "ok_redirect", isBot, 0, dec.Variant, dec.Kind, dec.RuleVersion)
+		if !isBot {
+			s.recordConversionClickIfConsented(r, w, entry, dec, isBot)
+		}
 	}
 	setSafeVisitorHeaders(w)
-	w.Header().Set("Location", mergeUTM(entry.TargetURL, entry.Routing.UTM))
-	w.WriteHeader(redirectCode)
+	w.Header().Set("Location", dec.TargetURL)
+	w.WriteHeader(dec.RedirectCode)
 }
 
 // ServeNotFound 处理非短码匹配路径，先校验域名隔离再返回通用中文页（绝不落入他人默认站点）。
@@ -885,6 +909,7 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 		resID         uuid.UUID
 		wsID          uuid.UUID
 		limitsRaw     []byte
+		smartAllowed  bool
 		targetURL     *string
 		routingRaw    []byte
 		payloadRaw    []byte
@@ -899,7 +924,15 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 		e             RouteEntry
 	)
 	err = s.Pool.QueryRow(ctx, `
-		SELECT a.status, r.id, r.workspace_id, pv.limits, r.kind, r.state, r.review, r.target_url, r.routing, r.payload,
+		SELECT a.status, r.id, r.workspace_id, pv.limits,
+		       COALESCE((pv.limits->>'smart')::boolean, false) OR EXISTS (
+		           SELECT 1 FROM entitlements ent
+		           WHERE ent.workspace_id = w.id
+		             AND ent.starts_at <= now()
+		             AND (ent.ends_at IS NULL OR ent.ends_at > now())
+		             AND COALESCE((ent.benefits->>'smart')::boolean, false)
+		       ) AS smart_allowed,
+		       r.kind, r.state, r.review, r.target_url, r.routing, r.payload,
 		       r.active_from, r.expires_at, r.max_clicks, r.used_count, r.burn, r.consumed_at,
 		       (r.access_hash IS NOT NULL AND r.access_hash <> ''),
 		       r.version, r.policy_version,
@@ -911,7 +944,7 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 		LEFT JOIN files f ON f.id = r.file_id AND f.workspace_id = r.workspace_id
 		WHERE a.domain_id = $1 AND a.slug = $2 AND w.region = $3 AND w.state = 'active'
 	`, domUUID, slug, s.Config.Region).Scan(
-		&addrStatus, &resID, &wsID, &limitsRaw, &e.Kind, &e.State, &e.Review, &targetURL, &routingRaw, &payloadRaw,
+		&addrStatus, &resID, &wsID, &limitsRaw, &smartAllowed, &e.Kind, &e.State, &e.Review, &targetURL, &routingRaw, &payloadRaw,
 		&e.ActiveFrom, &e.ExpiresAt, &e.MaxClicks, &e.UsedCount, &e.Burn, &e.ConsumedAt,
 		&e.HasPassword, &e.Version, &e.PolicyVersion,
 		&fileID, &fileScan, &fileDeletedAt, &fileBucket, &fileObjectKey, &fileFilename, &fileMediaType, &fileSizeBytes,
@@ -939,6 +972,7 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 	e.ResourceID = resID.String()
 	e.WorkspaceID = wsID.String()
 	e.RetentionDays = parseRetentionDays(limitsRaw)
+	e.SmartAllowed = smartAllowed
 	e.DomainID = dom.ID
 	e.Hostname = dom.Hostname
 	e.DomainState = dom.State
@@ -1080,6 +1114,14 @@ func (s *Service) evictL1RoutesLocked(now time.Time) {
 				}
 			}
 		}
+		if it.entry.WorkspaceID != "" {
+			if m := s.wsToKeys[it.entry.WorkspaceID]; m != nil {
+				delete(m, k)
+				if len(m) == 0 {
+					delete(s.wsToKeys, it.entry.WorkspaceID)
+				}
+			}
+		}
 	}
 	for k, it := range s.l1 {
 		if !now.Before(it.expiresAt) {
@@ -1116,6 +1158,12 @@ func (s *Service) setL1(key string, e RouteEntry) {
 			s.domToKeys[e.DomainID] = make(map[string]struct{})
 		}
 		s.domToKeys[e.DomainID][key] = struct{}{}
+	}
+	if e.WorkspaceID != "" {
+		if s.wsToKeys[e.WorkspaceID] == nil {
+			s.wsToKeys[e.WorkspaceID] = make(map[string]struct{})
+		}
+		s.wsToKeys[e.WorkspaceID][key] = struct{}{}
 	}
 	s.mu.Unlock()
 }

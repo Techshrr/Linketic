@@ -34,6 +34,11 @@ import {
   type InsightsShareBucket,
   type StatsQueryInput,
 } from "../lib/apiM6";
+import {
+  fetchConversionSummary,
+  fetchRouteBreakdownSummary,
+  formatMinorCurrency,
+} from "../lib/apiRouting";
 import { formatDateTime } from "../lib/resourceStatus";
 import { formatJobStateZh } from "../lib/meta";
 import { buildScopePrefix, useScope } from "../lib/scope";
@@ -393,6 +398,39 @@ export function AnalyticsInsightBoard({
   const insightsQuery = useQuery({
     queryKey: [...basePrefix, "analytics-insights", queryBody],
     queryFn: ({ signal }) => queryAnalyticsInsights(workspaceId, queryBody, signal),
+    enabled: scopeReady,
+    retry: false,
+  });
+
+  const routeBreakdownQuery = useQuery({
+    queryKey: [...basePrefix, "analytics-route-breakdown", queryBody.from, queryBody.to, effectiveResourceId, includeBots],
+    queryFn: ({ signal }) =>
+      fetchRouteBreakdownSummary(
+        workspaceId,
+        {
+          from: queryBody.from,
+          to: queryBody.to,
+          ...(effectiveResourceId ? { resource_id: effectiveResourceId } : {}),
+          include_bots: includeBots,
+        },
+        signal,
+      ),
+    enabled: scopeReady && insightsQuery.isSuccess,
+    retry: false,
+  });
+
+  const conversionSummaryQuery = useQuery({
+    queryKey: [...basePrefix, "conversions-summary", queryBody.from, queryBody.to, effectiveResourceId],
+    queryFn: ({ signal }) =>
+      fetchConversionSummary(
+        workspaceId,
+        {
+          from: queryBody.from,
+          to: queryBody.to,
+          resourceId: effectiveResourceId,
+        },
+        signal,
+      ),
     enabled: scopeReady,
     retry: false,
   });
@@ -996,6 +1034,175 @@ export function AnalyticsInsightBoard({
                 dimKind={envTab}
                 headless
               />
+            </div>
+          </section>
+
+          {/* 智能分流分支分布与转化归因（R08 / R09） */}
+          <section className="dash-section-divider grid gap-8 lg:grid-cols-2 lg:gap-0 lg:divide-x lg:divide-[var(--line)]">
+            <div className="flex min-w-0 flex-col gap-3 lg:pr-7">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
+                <div>
+                  <h3 className="text-[14px] font-semibold text-[var(--fg)]">分流分支分布</h3>
+                  <p className="text-xs text-[var(--muted)]">与 CSV 导出同口径，按 route_kind 与 variant 聚合</p>
+                </div>
+                {canExport ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={exporting}
+                    onClick={() => {
+                      setExporting(true);
+                      setExportMsg(null);
+                      void exportAnalyticsCsv(workspaceId, {
+                        from: queryBody.from,
+                        to: queryBody.to,
+                        group_by: "route_branch" as StatsQueryInput["group_by"],
+                        ...(effectiveResourceId ? { resource_id: effectiveResourceId } : {}),
+                        include_bots: includeBots,
+                      })
+                        .then((job) => {
+                          if (job.state === "succeeded") {
+                            setExportMsg({
+                              tone: "ok",
+                              text: "分支分布 CSV 已生成，点击右侧按钮下载。",
+                              downloadUrl:
+                                job.result_url ||
+                                `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/jobs/${encodeURIComponent(job.id)}/download`,
+                            });
+                          } else {
+                            setExportMsg({ tone: "ok", text: "正在生成分支分布 CSV 导出任务…" });
+                            startExportPoll(job.id);
+                          }
+                        })
+                        .catch((err) => {
+                          setExportMsg({ tone: "danger", text: formatApiError(err) });
+                        })
+                        .finally(() => setExporting(false));
+                    }}
+                  >
+                    导出分支 CSV
+                  </Button>
+                ) : null}
+              </div>
+              {routeBreakdownQuery.isLoading ? (
+                <div className="space-y-2 py-2">
+                  <Skeleton width="100%" height={20} radius={6} />
+                  <Skeleton width="80%" height={20} radius={6} />
+                </div>
+              ) : routeBreakdownQuery.isError ? (
+                <Alert tone="danger">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>加载分支分布失败：{formatApiError(routeBreakdownQuery.error)}</span>
+                    <Button type="button" size="sm" variant="secondary" onClick={() => void routeBreakdownQuery.refetch()}>
+                      重试
+                    </Button>
+                  </div>
+                </Alert>
+              ) : (routeBreakdownQuery.data?.items.length ?? 0) === 0 ? (
+                <p className="py-6 text-center text-xs text-[var(--muted)]">暂无数据</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {routeBreakdownQuery.data?.lowSampleMerged ? (
+                    <Alert tone="info">部分样本量小于 5 的分支已合并至「其他」以保护访客隐私。</Alert>
+                  ) : null}
+                  {routeBreakdownQuery.data?.items.map((item) => (
+                    <div key={`${item.route_kind}:${item.variant}:${item.label}`} className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate font-medium text-[var(--fg)]">{item.label}</span>
+                        <span className="lk-tabular text-[var(--muted)]">
+                          {item.count.toLocaleString()}（{formatSharePct(item.share)}）
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]">
+                        <div
+                          className="h-full rounded-full bg-[var(--brand)]"
+                          style={{ width: `${clampSharePct(item.share)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-3 border-t border-[var(--line)] pt-6 lg:border-t-0 lg:pl-7 lg:pt-0">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] pb-3">
+                <div>
+                  <h3 className="text-[14px] font-semibold text-[var(--fg)]">转化归因</h3>
+                  <p className="text-xs text-[var(--muted)]">仅统计受授权回传的真实目标事件，不使用点击估算或伪造</p>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void conversionSummaryQuery.refetch()}
+                >
+                  刷新
+                </Button>
+              </div>
+              {conversionSummaryQuery.isLoading ? (
+                <div className="space-y-2 py-2">
+                  <Skeleton width="100%" height={20} radius={6} />
+                  <Skeleton width="68%" height={20} radius={6} />
+                </div>
+              ) : conversionSummaryQuery.isError ? (
+                <Alert tone="danger">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>加载转化汇总失败：{formatApiError(conversionSummaryQuery.error)}</span>
+                    <Button type="button" size="sm" variant="secondary" onClick={() => void conversionSummaryQuery.refetch()}>
+                      重试
+                    </Button>
+                  </div>
+                </Alert>
+              ) : !conversionSummaryQuery.data?.has_data || conversionSummaryQuery.data.total_count === 0 ? (
+                <div className="py-6 text-center">
+                  <p className="text-sm font-medium text-[var(--fg)]">暂无数据</p>
+                  <p className="mt-1 text-xs text-[var(--muted)]">当前时间窗内尚未收到任何受授权的目标事件回传。</p>
+                </div>
+              ) : (
+                <div className="space-y-3 text-xs">
+                  <div className="grid grid-cols-2 gap-3 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
+                    <div>
+                      <div className="text-[var(--muted)]">转化事件总数</div>
+                      <div className="lk-tabular mt-0.5 text-lg font-semibold text-[var(--fg)]">
+                        {conversionSummaryQuery.data.total_count.toLocaleString()}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[var(--muted)]">关联独立点击</div>
+                      <div className="lk-tabular mt-0.5 text-lg font-semibold text-[var(--fg)]">
+                        {conversionSummaryQuery.data.unique_clicks.toLocaleString()}
+                      </div>
+                    </div>
+                  </div>
+                  {conversionSummaryQuery.data.by_currency.length > 0 ? (
+                    <div className="space-y-1">
+                      <div className="font-medium text-[var(--fg)]">按币种汇总金额</div>
+                      {conversionSummaryQuery.data.by_currency.map((c) => (
+                        <div key={c.currency} className="flex justify-between gap-2">
+                          <span className="text-[var(--muted)]">{c.currency}（{c.count} 笔）</span>
+                          <span className="lk-tabular font-medium text-[var(--fg)]">{formatMinorCurrency(c.value_minor, c.currency)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                  {conversionSummaryQuery.data.low_sample_merged ? (
+                    <Alert tone="info">部分转化样本量小于 5 的分支已合并至「其他」。</Alert>
+                  ) : null}
+                  {conversionSummaryQuery.data.by_route.length > 0 ? (
+                    <div className="space-y-1">
+                      <div className="font-medium text-[var(--fg)]">按分流分支</div>
+                      {conversionSummaryQuery.data.by_route.map((r) => (
+                        <div key={`${r.route_kind}:${r.variant}:${r.label}`} className="flex justify-between gap-2">
+                          <span className="text-[var(--muted)]">{r.label}</span>
+                          <span className="lk-tabular text-[var(--fg)]">{r.count}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              )}
             </div>
           </section>
 
