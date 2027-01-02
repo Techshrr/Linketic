@@ -45,6 +45,8 @@ import {
   useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
+import { BioPreview } from "../components/bio/BioPreview";
+import { ThemePicker } from "../components/bio/ThemePicker";
 import {
   ApiError,
   fetchResourceDetail,
@@ -54,7 +56,6 @@ import {
 } from "../lib/api";
 import { queryWorkspaceResources } from "../lib/apiM3";
 import {
-  BIO_THEMES,
   createBioResource,
   getBioDraft,
   makeDefaultBioDoc,
@@ -64,6 +65,12 @@ import {
   type BioDoc,
   type BioDraftWithETag,
 } from "../lib/apiM5";
+import {
+  applyBioThemePreset,
+  getBioThemeDefinition,
+  isPremiumBioThemeUnlocked,
+  type BioThemeDefinition,
+} from "../lib/bioThemes";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { getResourceStatusMeta } from "../lib/resourceStatus";
@@ -82,25 +89,6 @@ function cloneBlockData<T>(data: T): T {
     return structuredClone(data);
   }
   return JSON.parse(JSON.stringify(data)) as T;
-}
-
-/** 按 WCAG 相对亮度为品牌主色自动选择高对比深/浅前景文字色 */
-function pickContrastTextColor(hex: string | undefined): string {
-  const raw = (hex ?? "#1649c6").trim().replace(/^#/, "");
-  const full =
-    raw.length === 3
-      ? raw
-          .split("")
-          .map((ch) => ch + ch)
-          .join("")
-      : raw;
-  if (!/^[0-9a-f]{6}$/i.test(full)) return "#ffffff";
-  const r = parseInt(full.slice(0, 2), 16) / 255;
-  const g = parseInt(full.slice(2, 4), 16) / 255;
-  const b = parseInt(full.slice(4, 6), 16) / 255;
-  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
-  const luminance = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-  return luminance > 0.45 ? "#09090b" : "#ffffff";
 }
 
 function makeUuid(): string {
@@ -348,6 +336,7 @@ export function BioPage() {
   const [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit");
   const [previewDevice, setPreviewDevice] = useState<"mobile" | "desktop">("mobile");
   const [publishing, setPublishing] = useState(false);
+  const [lockedThemeNotice, setLockedThemeNotice] = useState<BioThemeDefinition | null>(null);
 
   const [past, setPast] = useState<BioDoc[]>([]);
   const [future, setFuture] = useState<BioDoc[]>([]);
@@ -710,7 +699,8 @@ export function BioPage() {
     }));
   };
 
-  const isDarkPreview = doc?.theme.preset_id === "carbon_dark";
+  const activeThemeDef = getBioThemeDefinition(doc?.theme.preset_id);
+  const premiumThemesUnlocked = isPremiumBioThemeUnlocked(currentWs.tier);
 
   return (
     <DashboardShell
@@ -1029,47 +1019,21 @@ export function BioPage() {
                     </p>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <Field label="显示名" required>
-                      {(props) => (
-                        <TextInput
-                          {...props}
-                          disabled={!canWrite}
-                          value={doc.profile.display_name}
-                          onChange={(e) =>
-                            commitDoc((prev) => ({
-                              ...prev,
-                              profile: { ...prev.profile, display_name: e.target.value },
-                            }))
-                          }
-                        />
-                      )}
-                    </Field>
-
-                    <Field label="主题预设">
-                      {(props) => (
-                        <Select
-                          {...props}
-                          disabled={!canWrite}
-                          value={doc.theme.preset_id}
-                          onChange={(e) => {
-                            const val = e.target.value as BioDoc["theme"]["preset_id"];
-                            commitDoc((prev) => ({
-                              ...prev,
-                              theme: { ...prev.theme, preset_id: val },
-                            }));
-                          }}
-                        >
-                          {BIO_THEMES.map((t) => (
-                            <option key={t.id} value={t.id} disabled={!t.available}>
-                              {t.label}
-                              {t.available ? "" : "（敬请期待）"}
-                            </option>
-                          ))}
-                        </Select>
-                      )}
-                    </Field>
-                  </div>
+                  <Field label="显示名" required>
+                    {(props) => (
+                      <TextInput
+                        {...props}
+                        disabled={!canWrite}
+                        value={doc.profile.display_name}
+                        onChange={(e) =>
+                          commitDoc((prev) => ({
+                            ...prev,
+                            profile: { ...prev.profile, display_name: e.target.value },
+                          }))
+                        }
+                      />
+                    )}
+                  </Field>
 
                   <Field label="简介">
                     {(props) => (
@@ -1090,6 +1054,58 @@ export function BioPage() {
                       />
                     )}
                   </Field>
+
+                  <div className="space-y-3 pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-[var(--fg)]">
+                        主题预设（当前：{activeThemeDef.label}）
+                      </span>
+                      {!premiumThemesUnlocked ? (
+                        <Link
+                          to="/w/$slug/billing"
+                          params={{ slug: currentWs.slug }}
+                          className="text-xs font-medium text-[var(--brand)] no-underline hover:underline"
+                        >
+                          升级 Lite+ 解锁全部 21 套主题
+                        </Link>
+                      ) : (
+                        <span className="text-xs text-[var(--muted)]">已解锁全部 21 套主题</span>
+                      )}
+                    </div>
+
+                    {lockedThemeNotice ? (
+                      <Alert tone="warn">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            「{lockedThemeNotice.label}」为扩展主题，当前免费版仅支持「简明白」与「深色碳黑」。升级至 Lite 及以上套餐即可使用全部 21 套主题。
+                          </span>
+                          <Link
+                            to="/w/$slug/billing"
+                            params={{ slug: currentWs.slug }}
+                            className="shrink-0 text-xs font-semibold text-[var(--brand)] underline underline-offset-2"
+                          >
+                            前往升级
+                          </Link>
+                        </div>
+                      </Alert>
+                    ) : null}
+
+                    <ThemePicker
+                      selectedId={doc.theme.preset_id}
+                      unlocked={premiumThemesUnlocked}
+                      disabled={!canWrite}
+                      onSelect={(theme) => {
+                        setLockedThemeNotice(null);
+                        commitDoc((prev) =>
+                          applyBioThemePreset(prev, theme.id, { applyRecommendedLayout: false }),
+                        );
+                      }}
+                      onLockedClick={(theme) => {
+                        setLockedThemeNotice(theme);
+                        toast.ok(`「${theme.label}」需 Lite 及以上套餐或主题权益`);
+                      }}
+                    />
+                  </div>
 
                   <div className="grid gap-3 sm:grid-cols-3">
                     <Field label="布局">
@@ -1130,6 +1146,8 @@ export function BioPage() {
                           <option value="rounded">柔和圆角</option>
                           <option value="pill">胶囊全圆</option>
                           <option value="sharp">利落直角</option>
+                          <option value="outline">描边轮廓</option>
+                          <option value="shadow">柔和阴影</option>
                         </Select>
                       )}
                     </Field>
@@ -1623,7 +1641,7 @@ export function BioPage() {
               >
                 <div className="flex w-full flex-wrap items-center justify-between gap-3">
                   <span className="text-xs font-medium text-[var(--muted)]">
-                    实时预览 · {isDarkPreview ? "深色碳黑" : "简明白"}
+                    实时预览 · {activeThemeDef.label}（{activeThemeDef.code}）
                   </span>
                   <div className="lk-segmented lk-segmented-sm" role="group" aria-label="预览视口切换">
                     <button
@@ -1649,129 +1667,8 @@ export function BioPage() {
                   </div>
                 </div>
 
-                {/* 单层手机 / 桌面机身外框 */}
-                <div
-                  className={`w-full overflow-hidden border border-[var(--line-strong)] px-5 pb-6 pt-4 shadow-sm transition-[max-width,border-radius] duration-200 ${
-                    previewDevice === "mobile"
-                      ? "max-w-[348px] rounded-[28px]"
-                      : "max-w-[540px] rounded-[16px]"
-                  }`}
-                  style={{
-                    background: isDarkPreview ? "#09090b" : "#f7f8fa",
-                    color: isDarkPreview ? "#f4f5f7" : "#0a0f1a",
-                  }}
-                >
-                  {previewDevice === "mobile" ? (
-                    <div
-                      className="mx-auto mb-4 h-1 w-12 rounded-full opacity-20"
-                      style={{ backgroundColor: isDarkPreview ? "#ffffff" : "#09090b" }}
-                      aria-hidden="true"
-                    />
-                  ) : null}
-
-                  <div className="mb-4 text-center">
-                    <div
-                      className="mx-auto mb-2 flex h-14 w-14 items-center justify-center rounded-full text-lg font-bold"
-                      style={{
-                        backgroundColor: doc.theme.brand_color ?? "#1649c6",
-                        color: pickContrastTextColor(doc.theme.brand_color),
-                      }}
-                    >
-                      {(doc.profile.display_name || "L").slice(0, 1).toUpperCase()}
-                    </div>
-                    <h3 className="text-lg font-semibold">{doc.profile.display_name}</h3>
-                    {doc.profile.bio_text ? (
-                      <p className="mt-1 text-xs opacity-75">{doc.profile.bio_text}</p>
-                    ) : null}
-                  </div>
-
-                  <div
-                    className={
-                      doc.theme.layout === "grid_2col" || doc.theme.layout === "bento"
-                        ? "grid grid-cols-2 gap-2.5"
-                        : "space-y-2.5"
-                    }
-                  >
-                    {(() => {
-                      const brandBg = doc.theme.brand_color ?? "#1649c6";
-                      const brandFg = pickContrastTextColor(doc.theme.brand_color);
-                      let linkOrdinal = 0;
-                      return doc.blocks
-                        .filter((b) => b.visible)
-                        .map((b) => {
-                          if (b.type === "heading") {
-                            return (
-                              <h4 key={b.id} className="col-span-full pt-2 text-xs font-semibold uppercase opacity-70">
-                                {b.data.text}
-                              </h4>
-                            );
-                          }
-                          if (b.type === "divider") {
-                            return (
-                              <div key={b.id} className="col-span-full border-t border-current/15 pt-2 text-center text-xs opacity-60">
-                                {b.data.label ?? ""}
-                              </div>
-                            );
-                          }
-                          if (b.type === "link") {
-                            const currentIdx = linkOrdinal;
-                            linkOrdinal += 1;
-                            const isBentoWide = doc.theme.layout === "bento" && currentIdx % 3 === 0;
-                            return (
-                              <div
-                                key={b.id}
-                                className={`flex items-center justify-center px-3 text-center text-sm font-medium ${
-                                  isBentoWide ? "col-span-2 py-3.5" : "py-2.5"
-                                }`}
-                                style={{
-                                  backgroundColor: brandBg,
-                                  color: brandFg,
-                                  borderRadius:
-                                    doc.theme.button_style === "pill"
-                                      ? "999px"
-                                      : doc.theme.button_style === "sharp"
-                                        ? "2px"
-                                        : "10px",
-                                }}
-                              >
-                                {b.data.label}
-                              </div>
-                            );
-                          }
-                          if (b.type === "embed_media") {
-                            return (
-                              <div key={b.id} className="col-span-full rounded-lg border border-current/15 p-3 text-center text-xs opacity-80">
-                                媒体卡片：{b.data.provider}（{b.data.video_id}）<br />点击前往外部观看，不自动加载 iframe
-                              </div>
-                            );
-                          }
-                          if (b.type === "file_card") {
-                            return (
-                              <div key={b.id} className="col-span-full flex items-center justify-between rounded-lg border border-current/15 px-3 py-2 text-xs">
-                                <span className="inline-flex items-center gap-1.5"><Icon name="file" size="inline" />{b.data.label}</span>
-                                <span className="opacity-60">下载</span>
-                              </div>
-                            );
-                          }
-                          return (
-                            <div key={b.id} className="col-span-full flex flex-wrap justify-center gap-2 text-xs">
-                              {b.data.links.map((sl, i) => (
-                                <span key={i} className="rounded-full border border-current/20 px-2.5 py-1">
-                                  {sl.label}
-                                </span>
-                              ))}
-                            </div>
-                          );
-                        });
-                    })()}
-                  </div>
-
-                  {!doc.theme.hide_platform_branding ? (
-                    <footer className="mt-6 border-t border-current/10 pt-3 text-center text-xs opacity-60">
-                      由 Linketic 构建
-                    </footer>
-                  ) : null}
-                </div>
+                {/* 单层手机 / 桌面机身外框（镜像 21 套 SSR 主题排版） */}
+                <BioPreview doc={doc} device={previewDevice} />
               </aside>
             </div>
           </>

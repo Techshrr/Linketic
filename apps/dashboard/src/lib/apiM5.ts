@@ -7,13 +7,20 @@ import {
   type ResourceWithETag,
 } from "./api";
 import type { components } from "@linketic/api-client";
+import { BIO_THEME_REGISTRY, type BioThemeId } from "./bioThemes";
 
-export type BioDoc = components["schemas"]["Bio"];
+export type BioTheme = Omit<components["schemas"]["Theme"], "preset_id"> & {
+  preset_id: BioThemeId;
+};
+export type BioDoc = Omit<components["schemas"]["Bio"], "theme"> & {
+  theme: BioTheme;
+};
 export type BioBlock = components["schemas"]["Block"];
-export type BioTheme = components["schemas"]["Theme"];
 export type BioProfile = components["schemas"]["Profile"];
 export type BioSeo = components["schemas"]["Seo"];
-export type BioDraftResponse = components["schemas"]["Draft"];
+export type BioDraftResponse = Omit<components["schemas"]["Draft"], "draft"> & {
+  draft: BioDoc;
+};
 
 export interface BioDraftWithETag {
   data: BioDraftResponse;
@@ -38,13 +45,13 @@ export async function createBioResource(
   },
 ): Promise<ResourceWithETag> {
   const csrf = await ensureCsrf();
-  const body: components["schemas"]["CreateBio"] = {
+  const body = {
     resource_type: "bio",
     domain_id: input.domain_id,
     content_payload: input.content_payload,
     ...(input.root ? { root: true } : input.slug ? { slug: input.slug } : {}),
     ...(input.title ? { title: input.title } : {}),
-  };
+  } as unknown as components["schemas"]["CreateBio"];
   const { data, error, response } = await apiClient.POST("/workspaces/{wid}/resources", {
     params: {
       path: { wid },
@@ -70,7 +77,7 @@ export async function getBioDraft(
   });
   if (error || !data) throw toApiErr(response, error);
   return {
-    data,
+    data: data as unknown as BioDraftResponse,
     etag: response.headers.get("ETag") ?? `"${data.version}"`,
   };
 }
@@ -91,11 +98,11 @@ export async function saveBioDraft(
         "X-CSRF-Token": csrf,
       },
     },
-    body: draft,
+    body: draft as unknown as components["schemas"]["Bio"],
   });
   if (error || !data) throw toApiErr(response, error);
   return {
-    data,
+    data: data as unknown as BioDraftResponse,
     etag: response.headers.get("ETag") ?? `"${data.version}"`,
   };
 }
@@ -135,19 +142,14 @@ export async function publishBioDraft(
 }
 
 export const BIO_THEMES: Array<{
-  id: BioTheme["preset_id"];
+  id: BioThemeId;
   label: string;
   available: boolean;
-}> = [
-  { id: "minimal_light", label: "简明白", available: true },
-  { id: "carbon_dark", label: "深色碳黑", available: true },
-  { id: "emerald_glow", label: "翡翠微光", available: false },
-  { id: "glass_frost", label: "磨砂玻璃", available: false },
-  { id: "editorial_serif", label: "杂志衬线", available: false },
-  { id: "bento_grid", label: "便当网格", available: false },
-  { id: "neo_brutal", label: "新粗野主义", available: false },
-  { id: "sunset_mesh", label: "落日渐变", available: false },
-];
+}> = BIO_THEME_REGISTRY.map((t) => ({
+  id: t.id,
+  label: t.label,
+  available: t.free,
+}));
 
 export function makeDefaultBioDoc(displayName: string): BioDoc {
   return {

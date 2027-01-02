@@ -20,15 +20,24 @@ func TestValidateBioDocumentRules(t *testing.T) {
 		t.Fatalf("合法 minimal_light 应通过: st=%d msg=%s", st, msg)
 	}
 
-	// 非 V1 主题 -> 403 feature_disabled (AT-045)
-	v11Theme := json.RawMessage(`{
+	// 扩展主题门禁：无主题权益时返回 403 feature_disabled；有套餐/权益时放行（B01）
+	premiumTheme := json.RawMessage(`{
 		"schema_version": 1,
 		"profile": {"display_name": "测试"},
 		"theme": {"preset_id": "emerald_glow", "layout": "list"},
 		"blocks": []
 	}`)
-	if _, st, code, _ := ValidateBioDocument(v11Theme, true, nil); st != http.StatusForbidden || code != "feature_disabled" {
-		t.Fatalf("V1.1 主题应返回 403 feature_disabled，实际 %d %s", st, code)
+	if _, st, code, _ := ValidateBioDocumentWithOptions(premiumTheme, BioValidationOptions{
+		HideBrandAllowed:     false,
+		PremiumThemesAllowed: false,
+	}); st != http.StatusForbidden || code != "feature_disabled" {
+		t.Fatalf("无权益使用扩展主题应返回 403 feature_disabled，实际 %d %s", st, code)
+	}
+	if _, st, _, msg := ValidateBioDocumentWithOptions(premiumTheme, BioValidationOptions{
+		HideBrandAllowed:     true,
+		PremiumThemesAllowed: true,
+	}); st != 0 {
+		t.Fatalf("有权益使用扩展主题 emerald_glow 应放行: st=%d msg=%s", st, msg)
 	}
 
 	// 无权益去品牌 -> 403 feature_disabled (AT-045)
