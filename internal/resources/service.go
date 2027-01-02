@@ -336,6 +336,27 @@ func extractRoutingTargetURLs(raw json.RawMessage) []string {
 	return out
 }
 
+func dedupExtraTargetURLs(primary string, candidates []string) []string {
+	primaryTrim := strings.TrimSpace(primary)
+	seen := make(map[string]struct{}, len(candidates)+1)
+	if primaryTrim != "" {
+		seen[primaryTrim] = struct{}{}
+	}
+	var out []string
+	for _, raw := range candidates {
+		u := strings.TrimSpace(raw)
+		if u == "" {
+			continue
+		}
+		if _, dup := seen[u]; dup {
+			continue
+		}
+		seen[u] = struct{}{}
+		out = append(out, u)
+	}
+	return out
+}
+
 func stringSlicesEqualSet(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -765,14 +786,16 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		folderID = &fid
 	}
+	var routingTargetURLs []string
 	routingBytes := json.RawMessage(`{}`)
 	if len(input.RoutingRules) > 0 {
-		validated, _, err := validateAndNormalizeRouting(input.RoutingRules, s.BlockedHosts)
+		validated, rTargets, err := validateAndNormalizeRouting(input.RoutingRules, s.BlockedHosts)
 		if err != nil {
 			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"routing_rules": err.Error()})
 			return
 		}
 		routingBytes = validated
+		routingTargetURLs = rTargets
 	}
 
 	periodKey := time.Now().UTC().Format("2006-01")
@@ -876,19 +899,23 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 
-			// 写入扫描 outbox（异步审核通过后再激活并结算额度）
+			// 写入扫描 outbox（异步审核通过后再激活并结算额度，含全部备用/分流目标 URL）
+			scanPayload := map[string]any{
+				"resource_id":  resID.String(),
+				"workspace_id": wid.String(),
+				"version":      1,
+				"target_url":   targetURL,
+				"period_key":   periodKey,
+				"created_by":   principal.UserID.String(),
+			}
+			if extra := dedupExtraTargetURLs(targetURL, routingTargetURLs); len(extra) > 0 {
+				scanPayload["extra_target_urls"] = extra
+			}
 			if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
 				WorkspaceID: &wid,
 				Topic:       "resource.scan",
 				BusinessKey: resID.String() + ":v1",
-				Payload: map[string]any{
-					"resource_id":  resID.String(),
-					"workspace_id": wid.String(),
-					"version":      1,
-					"target_url":   targetURL,
-					"period_key":   periodKey,
-					"created_by":   principal.UserID.String(),
-				},
+				Payload:     scanPayload,
 			}); err != nil {
 				return err
 			}
@@ -1460,37 +1487,30 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if needsRescan {
+			allRoutingTargets := extractRoutingTargetURLs(newRouting)
 			scanTarget := ""
-			if targetChanged && newTarget != nil {
-				scanTarget = *newTarget
-			} else if routingTargetsChanged {
-				oldSet := make(map[string]struct{})
-				for _, u := range extractRoutingTargetURLs(curRouting) {
-					oldSet[u] = struct{}{}
-				}
-				for _, u := range extractRoutingTargetURLs(newRouting) {
-					if _, exists := oldSet[u]; !exists {
-						scanTarget = u
-						break
-					}
-				}
-				if scanTarget == "" && newTarget != nil {
-					scanTarget = *newTarget
-				}
+			if newTarget != nil && strings.TrimSpace(*newTarget) != "" {
+				scanTarget = strings.TrimSpace(*newTarget)
+			} else if len(allRoutingTargets) > 0 {
+				scanTarget = strings.TrimSpace(allRoutingTargets[0])
 			}
 			if scanTarget != "" {
+				scanPayload := map[string]any{
+					"resource_id":  resID.String(),
+					"workspace_id": wid.String(),
+					"version":      newVersion,
+					"target_url":   scanTarget,
+					"created_by":   createdBy.String(),
+					"rescan":       true,
+				}
+				if extra := dedupExtraTargetURLs(scanTarget, allRoutingTargets); len(extra) > 0 {
+					scanPayload["extra_target_urls"] = extra
+				}
 				if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
 					WorkspaceID: &wid,
 					Topic:       "resource.scan",
 					BusinessKey: fmt.Sprintf("%s:v%d", resID.String(), newVersion),
-					Payload: map[string]any{
-						"resource_id":  resID.String(),
-						"workspace_id": wid.String(),
-						"version":      newVersion,
-						"target_url":   scanTarget,
-						"created_by":   createdBy.String(),
-						"rescan":       true,
-					},
+					Payload:     scanPayload,
 				}); err != nil {
 					return err
 				}

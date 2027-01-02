@@ -1085,12 +1085,16 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = saveRevision(r.Context(), pgtx, resID, newVer, p.UserID, "pending", snap.Title, snap.TargetURL, routing)
 		if snap.TargetURL != nil {
+			scanPayload := map[string]any{
+				"resource_id": resID.String(), "workspace_id": wid.String(), "version": newVer,
+				"target_url": *snap.TargetURL, "created_by": p.UserID.String(), "rescan": true,
+			}
+			if extra := dedupExtraTargetURLs(*snap.TargetURL, extractRoutingTargetURLs(routing)); len(extra) > 0 {
+				scanPayload["extra_target_urls"] = extra
+			}
 			if _, err := outbox.Enqueue(r.Context(), pgtx, outbox.Event{
 				WorkspaceID: &wid, Topic: "resource.scan", BusinessKey: fmt.Sprintf("%s:v%d", resID.String(), newVer),
-				Payload: map[string]any{
-					"resource_id": resID.String(), "workspace_id": wid.String(), "version": newVer,
-					"target_url": *snap.TargetURL, "created_by": p.UserID.String(), "rescan": true,
-				},
+				Payload: scanPayload,
 			}); err != nil {
 				return err
 			}
@@ -1174,7 +1178,15 @@ func (s *Service) HandlePreview(w http.ResponseWriter, r *http.Request) {
 	// ENG-P1-08：viewer 与非创建者 member 严禁通过预览接口窥探原始 target_url
 	canSeeTarget := role == "owner" || role == "admin" || (role == "member" && createdBy == p.UserID)
 	if canSeeTarget && detail.EffectiveStatus == "active" && detail.TargetURL != nil {
-		out["url"] = *detail.TargetURL
+		if detail.ResourceType == "url" {
+			var parsed RoutingRulesPayload
+			if len(detail.RoutingRules) > 0 {
+				_ = json.Unmarshal(detail.RoutingRules, &parsed)
+			}
+			out["url"] = MergeUTM(*detail.TargetURL, parsed.UTM)
+		} else {
+			out["url"] = *detail.TargetURL
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }

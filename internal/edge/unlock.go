@@ -511,14 +511,30 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// 若设置了访问密码，必须在事务内重新核验最新 policy_version 的短效授权
+		exhaustedRetryOnly := false
 		if hasPassword {
 			ok, gErr := s.hasValidGrantTx(r.Context(), pgtx, r, resID, policyVer)
 			if gErr != nil {
 				return gErr
 			}
 			if !ok {
-				outcomeStatus, outcomeTitle, outcomeDetail = http.StatusForbidden, "需要访问密码", "访问授权已失效或过期，请重新输入访问密码。"
-				return nil
+				// 达到 max_clicks 时首次 claim 会立即吊销 unlock 授权；对携带同 policy_version 未过期授权 cookie 的客户端：
+				// - 相同 claim_key 允许幂等返回原目标 Location（不重复扣次、不重开访问）
+				// - 新 claim_key 返回 410 已达访问上限（不泄露目标）
+				// 无 cookie、伪造或改密后的旧 cookie 仍严格返回 403。
+				if maxClicks != nil && usedCount >= *maxClicks {
+					hadGrant, hgErr := s.hasUnexpiredGrantTx(r.Context(), pgtx, r, resID, policyVer)
+					if hgErr != nil {
+						return hgErr
+					}
+					if hadGrant {
+						exhaustedRetryOnly = true
+					}
+				}
+				if !exhaustedRetryOnly {
+					outcomeStatus, outcomeTitle, outcomeDetail = http.StatusForbidden, "需要访问密码", "访问授权已失效或过期，请重新输入访问密码。"
+					return nil
+				}
 			}
 		}
 
@@ -554,10 +570,33 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 				outcomeStatus, outcomeTitle, outcomeDetail = http.StatusNotFound, "链接不可用", "目标地址暂不可用。"
 				return nil
 			}
+			resolved := mergeUTM(*targetURL, parsedRouting.UTM)
+			targetURL = &resolved
 		}
 
 		// 若未设置 max_clicks（例如事务期间分享者刚移除了限次），直接放行跳转
 		if maxClicks == nil {
+			redirectURL = *targetURL
+			return nil
+		}
+
+		// 若授权仅因达到 max_clicks 被吊销，只允许既有相同 claim_key 幂等重放，绝不插入新记录
+		if exhaustedRetryOnly {
+			var claimedPV int64
+			err := pgtx.QueryRow(r.Context(), `
+				SELECT policy_version FROM access_claims WHERE resource_id = $1 AND claim_key = $2
+			`, resID, claimKey).Scan(&claimedPV)
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "链接已达访问上限", "该链接的可用访问次数已全部消耗。"
+					return nil
+				}
+				return err
+			}
+			if claimedPV != policyVer {
+				outcomeStatus, outcomeTitle, outcomeDetail = http.StatusGone, "访问凭证已失效", "链接策略已更新，请重新打开原链接。"
+				return nil
+			}
 			redirectURL = *targetURL
 			return nil
 		}
@@ -695,6 +734,26 @@ func (s *Service) hasValidGrantTx(ctx context.Context, pgtx pgx.Tx, r *http.Requ
 			  AND policy_version = $3
 			  AND purpose = 'unlock'
 			  AND revoked_at IS NULL
+			  AND expires_at > now()
+		)
+	`, digest, resUUID, policyVersion).Scan(&ok)
+	return ok, err
+}
+
+func (s *Service) hasUnexpiredGrantTx(ctx context.Context, pgtx pgx.Tx, r *http.Request, resUUID uuid.UUID, policyVersion int64) (bool, error) {
+	cookie, err := r.Cookie(s.grantCookieName(resUUID.String()))
+	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+		return false, nil
+	}
+	digest := crypto.SHA256Bytes([]byte(strings.TrimSpace(cookie.Value)))
+	var ok bool
+	err = pgtx.QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM access_grants
+			WHERE digest = $1
+			  AND resource_id = $2
+			  AND policy_version = $3
+			  AND purpose = 'unlock'
 			  AND expires_at > now()
 		)
 	`, digest, resUUID, policyVersion).Scan(&ok)
