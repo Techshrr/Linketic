@@ -324,19 +324,192 @@ export async function revokeApiKey(wid: string, id: string): Promise<void> {
 }
 
 // -------- 出站通知回调（Webhook，仅 Owner + Step-Up） --------
-import type { HookDeliveryStatus, HookDeliverySummary } from "./utmAndHooks";
+import type { HookDeliveryStatus as BaseHookDeliveryStatus, HookDeliverySummary as BaseHookDeliverySummary } from "./utmAndHooks";
 
-export type { HookDeliveryStatus, HookDeliverySummary };
+export type HookDeliveryStatus = BaseHookDeliveryStatus | "dead_letter";
+export type HookDeliveryFilterStatus = "all" | HookDeliveryStatus;
 
-// schema.d.ts 已同步 HookDeliverySummary 与 delivery_enabled；此处收窄为 utmAndHooks 视图类型
+export type HookDeliverySummary = Omit<BaseHookDeliverySummary, "status"> & {
+  status: HookDeliveryStatus;
+  last_error_code?: string | null;
+  suppressed_reason?: string | null;
+};
+
+// schema.d.ts 已同步基础字段；此处向后兼容扩展轮换元数据与投递/重放/死信视图类型。
 export type HookItem = Omit<components["schemas"]["Hook"], "last_delivery"> & {
+  key_version?: number;
+  rotated_at?: string | null;
+  prev_secret_expires_at?: string | null;
+  has_previous_secret?: boolean;
   last_delivery?: HookDeliverySummary | null;
 };
 export type HookPage = Omit<components["schemas"]["HookPage"], "items" | "delivery_enabled"> & {
   items: HookItem[];
   delivery_enabled?: boolean;
 };
-export type IssuedHookData = components["schemas"]["Issued"];
+export type IssuedHookData = components["schemas"]["Issued"] & {
+  key_version?: number;
+};
+
+export interface HookDeliveryAttemptItem {
+  attempt_id: string;
+  attempt_no: number;
+  http_status: number | null;
+  error_code: string | null;
+  is_replay: boolean;
+  replayed_by: string | null;
+  replay_reason: string | null;
+  attempted_at: string;
+}
+
+export interface HookDeliveryDetailItem {
+  event_id: string;
+  original_event_id: string;
+  event: string;
+  status: HookDeliveryStatus;
+  http_status: number | null;
+  attempts: number;
+  last_error_code: string | null;
+  last_attempt_id: string | null;
+  suppressed_reason: string | null;
+  replayed_from_event_id: string | null;
+  is_replay: boolean;
+  next_at: string | null;
+  finished_at: string | null;
+  dead_letter_at: string | null;
+  created_at: string;
+  can_replay: boolean;
+  replay_blocked_reason: string | null;
+  attempt_history: HookDeliveryAttemptItem[];
+}
+
+export interface HookDeliveryPage {
+  items: HookDeliveryDetailItem[];
+  next_cursor: string | null;
+  delivery_enabled: boolean;
+  endpoint_active: boolean;
+  retention_days: number;
+}
+
+export interface ReplayHookDeliveryResult {
+  event_id: string;
+  replay_event_id: string;
+  attempt_id: string;
+  status: "queued";
+}
+
+export interface RotateHookSecretResult {
+  id: string;
+  secret: string;
+  key_version: number;
+  rotated_at: string;
+  prev_secret_expires_at: string | null;
+}
+
+export const HOOK_ROTATE_GRACE_OPTIONS: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: "0 小时（立即切换，旧密钥立即失效）" },
+  { value: 1, label: "1 小时过渡期" },
+  { value: 24, label: "24 小时过渡期（推荐）" },
+  { value: 72, label: "72 小时过渡期" },
+  { value: 168, label: "168 小时过渡期（7 天）" },
+];
+
+export const HOOK_DELIVERY_FILTER_OPTIONS: ReadonlyArray<{ value: HookDeliveryFilterStatus; label: string }> = [
+  { value: "all", label: "全部" },
+  { value: "delivered", label: "投递成功" },
+  { value: "retrying", label: "等待重试" },
+  { value: "dead_letter", label: "死信" },
+  { value: "failed", label: "投递失败" },
+  { value: "suppressed", label: "已抑制" },
+];
+
+const HOOK_ERROR_CODE_LABELS: Record<string, string> = {
+  http_5xx: "接收端服务异常（5xx）",
+  http_4xx: "接收端拒绝请求（4xx）",
+  http_3xx: "接收端返回重定向（已按安全策略阻断）",
+  http_unexpected: "接收端返回非预期状态码",
+  request_timeout: "请求超时（超过 5 秒）",
+  unsafe_url: "目标地址未通过安全校验（SSRF 防护）",
+  delivery_error: "网络连接或 TLS 握手失败",
+  decrypt_failed: "签名密钥读取异常",
+  webhook_delivery_disabled: "系统投递总开关已关闭",
+  webhook_event_expired: "事件超过队列最大允许龄期（24 小时）",
+  endpoint_inactive: "回调端点已停用",
+  event_unsubscribed: "端点已取消订阅该事件",
+  webhook_invalid_payload: "事件载荷格式无效",
+  webhook_invalid_event: "事件类型不受支持",
+  webhook_invalid_workspace: "工作空间标识无效",
+  webhook_marshal_failed: "事件序列化失败",
+};
+
+export function formatHookErrorCode(code: string | null | undefined): string {
+  const key = (code ?? "").trim();
+  if (!key) return "—";
+  return HOOK_ERROR_CODE_LABELS[key] ?? key;
+}
+
+const REPLAY_BLOCKED_REASON_LABELS: Record<string, string> = {
+  webhook_delivery_disabled: "系统当前已关闭出站 Webhook 投递，无法重放",
+  workspace_unavailable: "当前工作空间不可写，无法重放",
+  endpoint_inactive: "回调端点已停用，无法重放",
+  event_unsubscribed: "端点当前已取消订阅该事件，无法重放",
+  event_expired: "事件已超过 7 天重放保留期",
+  delivery_in_progress: "该事件仍有进行中的重试或重放任务",
+};
+
+export function formatReplayBlockedReason(code: string | null | undefined): string {
+  const key = (code ?? "").trim();
+  if (!key) return "当前暂不可重放";
+  return REPLAY_BLOCKED_REASON_LABELS[key] ?? "当前暂不可重放";
+}
+
+export function getHookDeliveryStatusMeta(status: HookDeliveryStatus): {
+  tone: "ok" | "warn" | "danger" | "neutral";
+  label: string;
+} {
+  switch (status) {
+    case "delivered":
+      return { tone: "ok", label: "投递成功" };
+    case "retrying":
+      return { tone: "warn", label: "等待重试" };
+    case "dead_letter":
+      return { tone: "danger", label: "死信" };
+    case "failed":
+      return { tone: "danger", label: "投递失败" };
+    case "suppressed":
+      return { tone: "warn", label: "已抑制" };
+  }
+}
+
+export function buildHookDeliveryQueryString(params?: {
+  status?: HookDeliveryFilterStatus;
+  cursor?: string;
+  limit?: number;
+}): string {
+  const qs = new URLSearchParams();
+  if (params?.status && params.status !== "all") {
+    qs.set("status", params.status);
+  }
+  if (params?.cursor) {
+    qs.set("cursor", params.cursor);
+  }
+  const lim = params?.limit ?? 20;
+  qs.set("limit", String(Math.max(1, Math.min(100, lim))));
+  return qs.toString();
+}
+
+async function readJSONOrThrow<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let errBody: unknown = undefined;
+    try {
+      errBody = await res.json();
+    } catch {
+      // 忽略非 JSON 错误体
+    }
+    throw toApiErr(res, errBody);
+  }
+  return (await res.json()) as T;
+}
 
 export async function listHooks(
   wid: string,
@@ -370,7 +543,7 @@ export async function issueHook(
     body: input,
   });
   if (error || !data) throw toApiErr(response, error);
-  return data;
+  return data as IssuedHookData;
 }
 
 export async function revokeHook(wid: string, id: string): Promise<{ ok: true }> {
@@ -383,4 +556,99 @@ export async function revokeHook(wid: string, id: string): Promise<{ ok: true }>
   });
   if (error) throw toApiErr(response, error);
   return { ok: true };
+}
+
+export async function listHookDeliveries(
+  wid: string,
+  hookId: string,
+  params?: { status?: HookDeliveryFilterStatus; cursor?: string; limit?: number },
+  signal?: AbortSignal,
+): Promise<HookDeliveryPage> {
+  const qs = buildHookDeliveryQueryString(params);
+  const res = await fetch(
+    `/api/v1/workspaces/${encodeURIComponent(wid)}/hooks/${encodeURIComponent(hookId)}/deliveries?${qs}`,
+    {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+      signal,
+    },
+  );
+  return readJSONOrThrow<HookDeliveryPage>(res);
+}
+
+export async function replayHookDelivery(
+  wid: string,
+  hookId: string,
+  eventId: string,
+  reason: string,
+  idempotencyKey?: string,
+): Promise<ReplayHookDeliveryResult> {
+  const csrf = await ensureCsrf();
+  const res = await fetch(
+    `/api/v1/workspaces/${encodeURIComponent(wid)}/hooks/${encodeURIComponent(hookId)}/deliveries/${encodeURIComponent(eventId)}/replay`,
+    {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrf,
+        "Idempotency-Key": idempotencyKey ?? createIdempotencyKey(),
+      },
+      body: JSON.stringify({ reason: reason.trim() }),
+    },
+  );
+  return readJSONOrThrow<ReplayHookDeliveryResult>(res);
+}
+
+export async function rotateHookSecret(
+  wid: string,
+  hookId: string,
+  graceHours: number,
+  idempotencyKey?: string,
+): Promise<RotateHookSecretResult> {
+  const csrf = await ensureCsrf();
+  const res = await fetch(
+    `/api/v1/workspaces/${encodeURIComponent(wid)}/hooks/${encodeURIComponent(hookId)}/rotate`,
+    {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrf,
+        "Idempotency-Key": idempotencyKey ?? createIdempotencyKey(),
+      },
+      body: JSON.stringify({ grace_hours: graceHours }),
+    },
+  );
+  return readJSONOrThrow<RotateHookSecretResult>(res);
+}
+
+export async function revokePreviousHookSecret(
+  wid: string,
+  hookId: string,
+  idempotencyKey?: string,
+): Promise<{ ok: boolean; revoked: boolean }> {
+  const csrf = await ensureCsrf();
+  const res = await fetch(
+    `/api/v1/workspaces/${encodeURIComponent(wid)}/hooks/${encodeURIComponent(hookId)}/revoke-previous-secret`,
+    {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        "X-CSRF-Token": csrf,
+        "Idempotency-Key": idempotencyKey ?? createIdempotencyKey(),
+      },
+      body: "{}",
+    },
+  );
+  return readJSONOrThrow<{ ok: boolean; revoked: boolean }>(res);
 }

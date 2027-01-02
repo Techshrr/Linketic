@@ -76,6 +76,14 @@ type AuthHandlers interface {
 	HandleRedeemHandoff(w http.ResponseWriter, r *http.Request)
 }
 
+// WebhookLifecycleHandlers 定义出站 Webhook 投递明细、死信重放与密钥轮换的可选扩展接口。
+type WebhookLifecycleHandlers interface {
+	HandleListHookDeliveries(w http.ResponseWriter, r *http.Request)
+	HandleReplayHookDelivery(w http.ResponseWriter, r *http.Request)
+	HandleRotateHook(w http.ResponseWriter, r *http.Request)
+	HandleRevokePreviousHookSecret(w http.ResponseWriter, r *http.Request)
+}
+
 // AnalyticsHandlers 定义统计查询、全景洞察、异步导出与实时鉴权下载接口。
 type AnalyticsHandlers interface {
 	HandleSummary(w http.ResponseWriter, r *http.Request)
@@ -618,6 +626,12 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 				authed.Get("/workspaces/{wid}/hooks", deps.Auth.HandleListHooks)
 				authed.Post("/workspaces/{wid}/hooks", deps.Auth.HandleCreateHook)
 				authed.Delete("/workspaces/{wid}/hooks/{id}", deps.Auth.HandleDeleteHook)
+				if wh, ok := deps.Auth.(WebhookLifecycleHandlers); ok {
+					authed.Get("/workspaces/{wid}/hooks/{id}/deliveries", wh.HandleListHookDeliveries)
+					authed.Post("/workspaces/{wid}/hooks/{id}/deliveries/{eventId}/replay", wh.HandleReplayHookDelivery)
+					authed.Post("/workspaces/{wid}/hooks/{id}/rotate", wh.HandleRotateHook)
+					authed.Post("/workspaces/{wid}/hooks/{id}/revoke-previous-secret", wh.HandleRevokePreviousHookSecret)
+				}
 
 				// 统计导出与下载（仅浏览器登录会话 + Admin/Owner，下载实时重校成员权限 AT-052）
 				if deps.Analytics != nil {
