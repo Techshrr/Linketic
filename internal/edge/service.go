@@ -29,13 +29,14 @@ import (
 )
 
 const (
-	l1TTL                   = 20 * time.Second
-	l2TTL                   = 10 * time.Minute
-	negativeTTL             = 30 * time.Second
-	defaultPolicyFreshLease = 3 * time.Second
-	maxL1RouteEntries       = 20000
-	maxL1DomainEntries      = 5000
-	redisKeyPrefix          = "lk:edge:route:"
+	l1TTL                    = 20 * time.Second
+	l2TTL                    = 10 * time.Minute
+	negativeTTL              = 30 * time.Second
+	defaultPolicyFreshLease  = 3 * time.Second
+	maxL1RouteEntries        = 20000
+	maxL1DomainEntries       = 5000
+	redisKeyPrefix           = "lk:edge:route:"
+	currentRouteCacheVersion = 2
 )
 
 // SocialOG 表示公开且获准展示给预览机器人的 OG 元数据。
@@ -48,9 +49,10 @@ type SocialOG struct {
 
 // RoutingConfig 解析 resources.routing jsonb 中与边缘分发有关的字段。
 type RoutingConfig struct {
-	HTTPStatus            int      `json:"http_status,omitempty"`
-	ExpirationFallbackURL string   `json:"expiration_fallback_url,omitempty"`
-	SocialOG              SocialOG `json:"social_og,omitempty"`
+	UTM                   *resources.UTMFields `json:"utm,omitempty"`
+	HTTPStatus            int                  `json:"http_status,omitempty"`
+	ExpirationFallbackURL string               `json:"expiration_fallback_url,omitempty"`
+	SocialOG              SocialOG             `json:"social_og,omitempty"`
 }
 
 // DomainEntry 表示域名级元数据快照（独立于具体 slug 缓存）。
@@ -100,6 +102,7 @@ type RouteEntry struct {
 	FileSizeBytes    int64         `json:"file_size_bytes,omitempty"`
 	FileDisposition  string        `json:"file_disposition,omitempty"`
 	DownloadFilename string        `json:"download_filename,omitempty"`
+	CacheVersion     int           `json:"cache_version,omitempty"`
 	CachedAt         time.Time     `json:"cached_at"`
 }
 
@@ -523,8 +526,8 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 		entry = e
 		fromCache = true
 	} else if e, ok := s.getL2(r.Context(), cacheKey); ok {
-		// 防止旧域名版本缓存回填覆盖
-		if !e.Found || e.DomainVersion == dom.Version {
+		// 防止旧域名版本或缺少 UTM 的旧版路由缓存回填覆盖（定向刷新，无需清空 Redis）
+		if !e.Found || (e.DomainVersion == dom.Version && e.CacheVersion >= currentRouteCacheVersion) {
 			entry = e
 			fromCache = true
 			s.setL1(cacheKey, e)
@@ -695,7 +698,7 @@ func (s *Service) ServeSlug(w http.ResponseWriter, r *http.Request) {
 		s.emitAnalyticsEventWithOutcome(r, entry, "click", uint16(redirectCode), "ok_redirect", isBot, 0, "")
 	}
 	setSafeVisitorHeaders(w)
-	w.Header().Set("Location", entry.TargetURL)
+	w.Header().Set("Location", mergeUTM(entry.TargetURL, entry.Routing.UTM))
 	w.WriteHeader(redirectCode)
 }
 
@@ -932,6 +935,7 @@ func (s *Service) lookupRouteDB(ctx context.Context, dom DomainEntry, slug strin
 		}, nil
 	}
 	e.Found = true
+	e.CacheVersion = currentRouteCacheVersion
 	e.ResourceID = resID.String()
 	e.WorkspaceID = wsID.String()
 	e.RetentionDays = parseRetentionDays(limitsRaw)

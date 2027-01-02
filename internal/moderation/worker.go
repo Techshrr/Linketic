@@ -25,13 +25,35 @@ import (
 
 // ScanPayload 对应 outbox 中 topic="resource.scan" 的载荷结构。
 type ScanPayload struct {
-	ResourceID  string `json:"resource_id"`
-	WorkspaceID string `json:"workspace_id"`
-	Version     int64  `json:"version"`
-	TargetURL   string `json:"target_url"`
-	PeriodKey   string `json:"period_key"`
-	CreatedBy   string `json:"created_by"`
-	Rescan      bool   `json:"rescan"`
+	ResourceID      string   `json:"resource_id"`
+	WorkspaceID     string   `json:"workspace_id"`
+	Version         int64    `json:"version"`
+	TargetURL       string   `json:"target_url"`
+	ExtraTargetURLs []string `json:"extra_target_urls,omitempty"`
+	PeriodKey       string   `json:"period_key"`
+	CreatedBy       string   `json:"created_by"`
+	Rescan          bool     `json:"rescan"`
+}
+
+func collectScanTargets(primary string, extras []string) []string {
+	seen := make(map[string]struct{}, len(extras)+1)
+	out := make([]string, 0, len(extras)+1)
+	add := func(raw string) {
+		u := strings.TrimSpace(raw)
+		if u == "" {
+			return
+		}
+		if _, dup := seen[u]; dup {
+			return
+		}
+		seen[u] = struct{}{}
+		out = append(out, u)
+	}
+	add(primary)
+	for _, e := range extras {
+		add(e)
+	}
+	return out
 }
 
 // Worker 执行异步资源安全审核：
@@ -80,22 +102,68 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 		activeMode = activeScanner.Mode()
 	}
 
+	targets := collectScanTargets(p.TargetURL, p.ExtraTargetURLs)
+	if len(targets) == 0 {
+		targets = []string{p.TargetURL}
+	}
+
 	var scanRes threat.Result
-	var scanErr error
 	if activeMode == "disabled" || activeScanner == nil {
 		if activeMode == "" {
 			activeMode = "disabled"
 		}
 		scanRes = threat.Result{Verdict: threat.VerdictError, Provider: activeMode, Reason: "后台已停用威胁检测，资源保持未发布待人工审核"}
 	} else {
-		scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		scanRes, scanErr = activeScanner.ScanURL(scanCtx, p.TargetURL)
-		if scanErr != nil && scanRes.Verdict == "" {
-			scanRes = threat.Result{Verdict: threat.VerdictError, Provider: activeScanner.Mode(), Reason: "扫描器异常"}
+		var firstErr *threat.Result
+		var lastApproved *threat.Result
+		for _, target := range targets {
+			r, scanErr := func() (threat.Result, error) {
+				scanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				defer cancel()
+				return activeScanner.ScanURL(scanCtx, target)
+			}()
+			if scanErr != nil && (r.Verdict == "" || r.Verdict == threat.VerdictApproved) {
+				r = threat.Result{Verdict: threat.VerdictError, Provider: activeScanner.Mode(), Reason: "扫描器异常"}
+			}
+			if r.Verdict == threat.VerdictBlocked {
+				scanRes = r
+				firstErr = nil
+				break
+			}
+			if r.Verdict != threat.VerdictApproved {
+				if firstErr == nil {
+					if r.Verdict == "" {
+						r.Verdict = threat.VerdictError
+						if r.Provider == "" {
+							r.Provider = activeScanner.Mode()
+						}
+						if r.Reason == "" {
+							r.Reason = "扫描器异常"
+						}
+					}
+					cp := r
+					firstErr = &cp
+				}
+				continue
+			}
+			cp := r
+			lastApproved = &cp
+		}
+		if scanRes.Verdict == "" {
+			if firstErr != nil {
+				scanRes = *firstErr
+			} else if lastApproved != nil {
+				scanRes = *lastApproved
+			} else {
+				scanRes = threat.Result{Verdict: threat.VerdictError, Provider: activeScanner.Mode(), Reason: "扫描器异常"}
+			}
 		}
 	}
-	targetDigest := crypto.SHA256Bytes([]byte(p.TargetURL))
+	digestInput := p.TargetURL
+	if len(targets) > 1 {
+		digestInput = strings.Join(targets, "\n")
+	}
+	targetDigest := crypto.SHA256Bytes([]byte(digestInput))
 
 	// 预查该资源的原始预占 period_key（不可变事实），确保固定锁序 workspace -> resource -> usage_bucket
 	reserveKey := "reserve:" + resID.String()
@@ -256,6 +324,7 @@ func (w *Worker) HandleOutbox(ctx context.Context, rec outbox.Record) error {
 		w.Logger.Info("资源安全扫描完成",
 			slog.String("resource_id", resID.String()),
 			slog.Int64("version", p.Version),
+			slog.Int("target_count", len(targets)),
 			slog.String("verdict", string(scanRes.Verdict)),
 			slog.Bool("stale_dropped", staleDropped),
 		)
