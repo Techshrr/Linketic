@@ -1739,6 +1739,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/workspaces/{wid}/hooks/{id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询回调投递记录与死信明细 */
+        get: operations["listHookDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{wid}/hooks/{id}/deliveries/{eventId}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 人工显式重放历史投递或死信事件 */
+        post: operations["replayHookDelivery"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{wid}/hooks/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 轮换回调签名密钥并可选开启双签过渡期 */
+        post: operations["rotateHook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{wid}/hooks/{id}/revoke-previous-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 立即废止处于双签过渡期的旧签名密钥 */
+        post: operations["revokePreviousHookSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{wid}/routing/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询工作空间智能分流能力与开关状态 */
+        get: operations["routingCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{wid}/conversions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询转化归因事件列表 */
+        get: operations["listConversions"];
+        put?: never;
+        /** 回传转化事件（幂等去重） */
+        post: operations["recordConversion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{wid}/conversions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 撤销转化事件 */
+        delete: operations["revokeConversion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/{wid}/conversions/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查询转化归因汇总 */
+        get: operations["conversionSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspaces/{wid}/billing": {
         parameters: {
             query?: never;
@@ -3680,6 +3817,9 @@ export interface components {
             mobile_deep_links?: components["schemas"]["Devices"];
             geo_targets?: components["schemas"]["Geo"][];
             ab_testing?: components["schemas"]["AB"];
+            smart_enabled?: boolean;
+            rule_version?: number;
+            attribution_window_days?: number;
         };
         Profile: {
             display_name: string;
@@ -3689,7 +3829,7 @@ export interface components {
         };
         Theme: {
             /** @enum {string} */
-            preset_id: "minimal_light" | "carbon_dark" | "emerald_glow" | "glass_frost" | "editorial_serif" | "bento_grid" | "neo_brutal" | "sunset_mesh";
+            preset_id: "minimal_light" | "carbon_dark" | "emerald_glow" | "glass_frost" | "editorial_serif" | "bento_grid" | "neo_brutal" | "sunset_mesh" | "paper_note" | "gallery_frame" | "business_card" | "podcast_show" | "product_catalog" | "photo_book" | "reading_list" | "event_schedule" | "resume_sheet" | "music_album" | "works_index" | "club_notice" | "travel_journal";
             /** @enum {string} */
             layout: "list" | "grid_2col" | "bento";
             brand_color?: string;
@@ -4018,9 +4158,18 @@ export interface components {
         };
         Preview: {
             outcome: string;
+            /** @enum {string} */
+            kind?: "device" | "geo" | "ab" | "default";
             /** Format: uri */
             url?: string;
+            /** Format: uri */
+            target_url?: string;
             rule?: string;
+            geo_index?: number;
+            variant?: string;
+            rule_version?: number;
+            smart_active?: boolean;
+            reason?: string;
         };
         Session: {
             /** Format: uuid */
@@ -4241,7 +4390,7 @@ export interface components {
             /** Format: date-time */
             to: string;
             /** @enum {string} */
-            group_by: "timeseries" | "country" | "city" | "device" | "os" | "browser" | "referer" | "utm_source" | "ab_variant" | "resource";
+            group_by: "timeseries" | "country" | "city" | "device" | "os" | "browser" | "referer" | "utm_source" | "ab_variant" | "route_kind" | "route_branch" | "resource";
             /** @enum {string} */
             interval?: "hour" | "day" | "month";
             /** Format: uuid */
@@ -4264,6 +4413,7 @@ export interface components {
             /** Format: date-time */
             as_of: string;
             next_cursor?: string | null;
+            low_sample_merged?: boolean;
         };
         Template: {
             /** Format: uuid */
@@ -4329,15 +4479,18 @@ export interface components {
             /** Format: uuid */
             id: string;
             secret: string;
+            key_version?: number;
         };
         HookDeliverySummary: {
             /** Format: uuid */
             event_id: string;
             event: string;
             /** @enum {string} */
-            status: "delivered" | "retrying" | "failed" | "suppressed";
+            status: "delivered" | "retrying" | "failed" | "dead_letter" | "suppressed";
             http_status: number | null;
             attempts: number;
+            last_error_code?: string | null;
+            suppressed_reason?: string | null;
             next_at: string | null;
             finished_at: string | null;
             /** Format: date-time */
@@ -4350,6 +4503,10 @@ export interface components {
             url: string;
             events: string[];
             active: boolean;
+            key_version?: number;
+            rotated_at?: string | null;
+            prev_secret_expires_at?: string | null;
+            has_previous_secret?: boolean;
             last_delivery?: components["schemas"]["HookDeliverySummary"] | null;
         };
         Event: {
@@ -4736,8 +4893,13 @@ export interface components {
         };
         PreviewInput: {
             country?: string;
+            region?: string;
             /** @enum {string} */
             device?: "ios" | "android" | "desktop";
+            bucket?: number;
+            query?: {
+                [key: string]: string[];
+            };
         };
         PublishBioInput: {
             draft_version: number;
@@ -5164,6 +5326,157 @@ export interface components {
             default_url?: string;
             not_found_url?: string;
             reason?: string;
+        };
+        RoutingCapabilities: {
+            smart_routing_enabled: boolean;
+            env_enabled: boolean;
+            platform_enabled: boolean;
+            plan_allows_smart: boolean;
+            default_attribution_window_days: number;
+            max_passthrough_keys: number;
+            reason: string;
+        };
+        RecordConversionInput: {
+            /** Format: uuid */
+            click_id?: string;
+            attribution_token?: string;
+            /** Format: uuid */
+            resource_id?: string;
+            external_event_id: string;
+            event_name: string;
+            value_minor?: number;
+            currency?: string;
+            /** Format: date-time */
+            occurred_at?: string;
+            metadata?: {
+                [key: string]: unknown;
+            };
+        };
+        ConversionEvent: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            workspace_id: string;
+            resource_id?: string | null;
+            click_id?: string | null;
+            external_event_id: string;
+            event_name: string;
+            value_minor: number;
+            currency: string;
+            route_kind: string;
+            variant: string;
+            rule_version: number;
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            occurred_at: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        RecordConversionResult: {
+            deduplicated: boolean;
+            event: components["schemas"]["ConversionEvent"];
+        };
+        ConversionPage: {
+            items: components["schemas"]["ConversionEvent"][];
+            next_cursor: string | null;
+        };
+        ConversionCurrencyTotal: {
+            currency: string;
+            value_minor: number;
+            count: number;
+        };
+        ConversionEventGroup: {
+            event_name: string;
+            count: number;
+        };
+        ConversionRouteGroup: {
+            route_kind: string;
+            variant: string;
+            label: string;
+            count: number;
+        };
+        ConversionSummary: {
+            has_data: boolean;
+            total_count: number;
+            unique_clicks: number;
+            low_sample_merged: boolean;
+            by_currency: components["schemas"]["ConversionCurrencyTotal"][];
+            by_event: components["schemas"]["ConversionEventGroup"][];
+            by_route: components["schemas"]["ConversionRouteGroup"][];
+        };
+        HookDeliveryAttempt: {
+            /** Format: uuid */
+            attempt_id: string;
+            attempt_no: number;
+            http_status: number | null;
+            error_code: string | null;
+            is_replay: boolean;
+            replayed_by: string | null;
+            replay_reason: string | null;
+            /** Format: date-time */
+            attempted_at: string;
+        };
+        HookDeliveryDetail: {
+            /** Format: uuid */
+            event_id: string;
+            /** Format: uuid */
+            original_event_id: string;
+            event: string;
+            /** @enum {string} */
+            status: "delivered" | "retrying" | "failed" | "dead_letter" | "suppressed";
+            http_status: number | null;
+            attempts: number;
+            last_error_code: string | null;
+            last_attempt_id: string | null;
+            suppressed_reason: string | null;
+            replayed_from_event_id: string | null;
+            is_replay: boolean;
+            next_at: string | null;
+            finished_at: string | null;
+            dead_letter_at: string | null;
+            /** Format: date-time */
+            created_at: string;
+            can_replay: boolean;
+            replay_blocked_reason: string | null;
+            attempt_history: components["schemas"]["HookDeliveryAttempt"][];
+        };
+        HookDeliveryPage: {
+            items: components["schemas"]["HookDeliveryDetail"][];
+            next_cursor: string | null;
+            delivery_enabled: boolean;
+            endpoint_active: boolean;
+            retention_days: number;
+        };
+        ReplayHookDeliveryInput: {
+            reason?: string;
+        };
+        ReplayHookDeliveryResult: {
+            /** Format: uuid */
+            event_id: string;
+            /** Format: uuid */
+            replay_event_id: string;
+            /** Format: uuid */
+            attempt_id: string;
+            /** @enum {string} */
+            status: "queued";
+        };
+        RotateHookInput: {
+            grace_hours?: number;
+        };
+        RotateHookResult: {
+            /** Format: uuid */
+            id: string;
+            secret: string;
+            key_version: number;
+            /** Format: date-time */
+            rotated_at: string;
+            prev_secret_expires_at: string | null;
+        };
+        RevokePreviousHookSecretResult: {
+            ok: boolean;
+            revoked: boolean;
         };
     };
     responses: never;
@@ -9592,6 +9905,340 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listHookDeliveries: {
+        parameters: {
+            query?: {
+                status?: "all" | "delivered" | "retrying" | "failed" | "dead_letter" | "suppressed";
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                wid: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookDeliveryPage"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    replayHookDelivery: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+                "X-CSRF-Token"?: string;
+            };
+            path: {
+                wid: string;
+                id: string;
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReplayHookDeliveryInput"];
+            };
+        };
+        responses: {
+            /** @description 已入队等待重放 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayHookDeliveryResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rotateHook: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+                "X-CSRF-Token"?: string;
+            };
+            path: {
+                wid: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RotateHookInput"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotateHookResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokePreviousHookSecret: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+                "X-CSRF-Token"?: string;
+            };
+            path: {
+                wid: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokePreviousHookSecretResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    routingCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingCapabilities"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listConversions: {
+        parameters: {
+            query?: {
+                resource_id?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversionPage"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    recordConversion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+                "X-CSRF-Token"?: string;
+            };
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordConversionInput"];
+            };
+        };
+        responses: {
+            /** @description 幂等重复，返回已记录事件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordConversionResult"];
+                };
+            };
+            /** @description 首次记录成功 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordConversionResult"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeConversion: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+                "X-CSRF-Token"?: string;
+            };
+            path: {
+                wid: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ok"];
+                };
+            };
+            /** @description 请求失败 */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    conversionSummary: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                resource_id?: string;
+                event_name?: string;
+            };
+            header?: never;
+            path: {
+                wid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversionSummary"];
                 };
             };
             /** @description 请求失败 */

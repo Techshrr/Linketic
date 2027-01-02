@@ -98,7 +98,7 @@ type PatchResourceInput struct {
 	ContentPayload jsonx.OptionalNullable[json.RawMessage] `json:"content_payload"`
 }
 
-// RoutingRulesPayload 严格白名单解析 resources.routing（对齐 OpenAPI Routing）。
+// RoutingRulesPayload 严格白名单解析 resources.routing（对齐 OpenAPI Routing，扩展 R01/R09 显式启用与策略版本）。
 type RoutingRulesPayload struct {
 	HTTPStatus            *int              `json:"http_status,omitempty"`
 	ExpirationFallbackURL *string           `json:"expiration_fallback_url,omitempty"`
@@ -108,7 +108,12 @@ type RoutingRulesPayload struct {
 	MobileDeepLinks       *RoutingDevices   `json:"mobile_deep_links,omitempty"`
 	GeoTargets            []RoutingGeo      `json:"geo_targets,omitempty"`
 	ABTesting             *RoutingABTesting `json:"ab_testing,omitempty"`
+	SmartEnabled          *bool             `json:"smart_enabled,omitempty"`
+	RuleVersion           int64             `json:"rule_version,omitempty"`
+	AttributionWindowDays *int              `json:"attribution_window_days,omitempty"`
 }
+
+var errFeatureDisabled = errors.New("feature_disabled")
 
 // RoutingSocialOG 严格白名单解析 social_og，approved 字段始终被服务端强制清空/置 false。
 type RoutingSocialOG struct {
@@ -218,15 +223,15 @@ func validateAndNormalizeRouting(raw json.RawMessage, blockedHosts []string) (js
 		}
 		cfg.UTM = &cleanUTM
 	}
-	if len(cfg.PassthroughKeys) > 100 {
-		return nil, nil, errors.New("passthrough_keys 数量不能超过 100")
+	cleanPT, err := ValidatePassthroughKeys(cfg.PassthroughKeys)
+	if err != nil {
+		return nil, nil, err
 	}
-	for i, k := range cfg.PassthroughKeys {
-		kk := strings.TrimSpace(k)
-		if kk == "" || len([]rune(kk)) > 48 {
-			return nil, nil, errors.New("passthrough_keys 单项需在 1–48 个字符之间")
+	cfg.PassthroughKeys = cleanPT
+	if cfg.AttributionWindowDays != nil {
+		if *cfg.AttributionWindowDays < 1 || *cfg.AttributionWindowDays > MaxAttributionWindowDays {
+			return nil, nil, errors.New("attribution_window_days 需在 1–365 天之间")
 		}
-		cfg.PassthroughKeys[i] = kk
 	}
 	if cfg.MobileDeepLinks != nil {
 		hasOne := false
@@ -271,6 +276,11 @@ func validateAndNormalizeRouting(raw json.RawMessage, blockedHosts []string) (js
 				return nil, nil, errors.New("geo_targets.countries 需使用 2 位大写 ISO 国家代码")
 			}
 		}
+		cleanRegs, err := validateGeoRegions(cfg.GeoTargets[i].Regions)
+		if err != nil {
+			return nil, nil, err
+		}
+		cfg.GeoTargets[i].Regions = cleanRegs
 		norm, err := ValidateTargetURL(cfg.GeoTargets[i].URL, blockedHosts)
 		if err != nil {
 			return nil, nil, errors.New("geo_targets.url 无效：" + err.Error())
@@ -279,15 +289,12 @@ func validateAndNormalizeRouting(raw json.RawMessage, blockedHosts []string) (js
 		targetURLs = append(targetURLs, norm)
 	}
 	if cfg.ABTesting != nil && cfg.ABTesting.Enabled {
-		if len(cfg.ABTesting.Variants) < 2 || len(cfg.ABTesting.Variants) > 5 {
-			return nil, nil, errors.New("ab_testing 开启时需配置 2–5 个变体")
+		if err := validateWeights(cfg.ABTesting.Variants); err != nil {
+			return nil, nil, err
 		}
 		for i := range cfg.ABTesting.Variants {
 			v := &cfg.ABTesting.Variants[i]
 			v.Key = strings.TrimSpace(v.Key)
-			if v.Key == "" || len([]rune(v.Key)) > 16 || v.Weight < 1 || v.Weight > 100 {
-				return nil, nil, errors.New("ab_testing 变体 key 或 weight 无效")
-			}
 			norm, err := ValidateTargetURL(v.URL, blockedHosts)
 			if err != nil {
 				return nil, nil, errors.New("ab_testing 变体 URL 无效：" + err.Error())
@@ -377,16 +384,19 @@ func stringSlicesEqualSet(a, b []string) bool {
 
 // Service 提供资源库列表、创建（url/file/text）、详情与 PATCH 更新能力。
 type Service struct {
-	Pool         *pgxpool.Pool
-	Redis        *goredis.Client
-	Cipher       *crypto.Cipher
-	FetchObject  ObjectFetcher
-	ShortHost    string
-	FileHost     string
-	AppOrigin    string
-	Region       string
-	ShortScheme  string // 开发默认 http，生产强制 https
-	BlockedHosts []string
+	Pool                   *pgxpool.Pool
+	Redis                  *goredis.Client
+	Cipher                 *crypto.Cipher
+	FetchObject            ObjectFetcher
+	ShortHost              string
+	FileHost               string
+	AppOrigin              string
+	Region                 string
+	ShortScheme            string // 开发默认 http，生产强制 https
+	BlockedHosts           []string
+	EnableSmartRouting     bool
+	smartRoutingConfigured bool
+	ConversionHMACKey      []byte
 }
 
 // NewService 创建资源服务。
@@ -794,6 +804,27 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			httpapi.WriteBadRequest(w, r, err.Error(), map[string]string{"routing_rules": err.Error()})
 			return
+		}
+		rCfg := parseRoutingPayloadSafe(validated)
+		if HasAdvancedRoutingRules(rCfg) {
+			allowed, reason, aErr := s.checkSmartRoutingAllowed(r.Context(), wid)
+			if aErr != nil {
+				httpapi.WriteInternal(w, r)
+				return
+			}
+			if !allowed {
+				httpapi.WriteForbidden(w, r, "feature_disabled", "智能分流未开启或套餐不支持", reason)
+				return
+			}
+		}
+		// 服务端掌控 rule_version：仅显式 smart_enabled=true 时赋予初始版本 1
+		if rCfg.SmartEnabled != nil && *rCfg.SmartEnabled {
+			rCfg.RuleVersion = 1
+		} else {
+			rCfg.RuleVersion = 0
+		}
+		if reEncoded, mErr := json.Marshal(rCfg); mErr == nil {
+			validated = reEncoded
 		}
 		routingBytes = validated
 		routingTargetURLs = rTargets
@@ -1303,7 +1334,9 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 
 		newRouting := curRouting
 		routingTargetsChanged := false
+		routingRulesChanged := false
 		if input.RoutingRules.Set {
+			curCfg := parseRoutingPayloadSafe(curRouting)
 			if input.RoutingRules.Null || len(input.RoutingRules.Value) == 0 {
 				newRouting = json.RawMessage(`{}`)
 			} else {
@@ -1311,6 +1344,32 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					badMsg = err.Error()
 					return errBadTransition
+				}
+				newCfg := parseRoutingPayloadSafe(validated)
+				curSig := advancedRoutingSignature(curCfg)
+				newSig := advancedRoutingSignature(newCfg)
+				advChanged := curSig != newSig
+				tryingEnable := newCfg.SmartEnabled != nil && *newCfg.SmartEnabled
+
+				if (advChanged && HasAdvancedRoutingRules(newCfg)) || (tryingEnable && (curCfg.SmartEnabled == nil || !*curCfg.SmartEnabled)) {
+					allowed, reason, aErr := s.checkSmartRoutingAllowed(r.Context(), wid)
+					if aErr != nil {
+						return aErr
+					}
+					if !allowed {
+						badMsg = reason
+						return errFeatureDisabled
+					}
+				}
+				if advChanged {
+					newCfg.RuleVersion = curCfg.RuleVersion + 1
+					routingRulesChanged = true
+				} else {
+					// 保留服务端权威版本号，不允许客户端伪造覆写
+					newCfg.RuleVersion = curCfg.RuleVersion
+				}
+				if reEncoded, mErr := json.Marshal(newCfg); mErr == nil {
+					validated = reEncoded
 				}
 				oldTargets := extractRoutingTargetURLs(curRouting)
 				if !stringSlicesEqualSet(oldTargets, newTargets) {
@@ -1436,8 +1495,8 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		// 修改目标网址或路由/到期兜底目标 URL 后立即停发并重新送审（docs/09-links.md）
-		needsRescan := targetChanged || routingTargetsChanged
+		// 修改目标网址、分流/到期兜底目标 URL 或实质变更高级分流规则后立即停发并重新送审（docs/09-links.md / R01）
+		needsRescan := targetChanged || routingTargetsChanged || routingRulesChanged
 		if needsRescan {
 			newState = "draft"
 			newReview = "pending"
@@ -1566,6 +1625,8 @@ func (s *Service) HandlePatch(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteNotFound(w, r)
 		case errors.Is(txErr, errForbidden):
 			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "普通成员仅可修改自己创建的资源。")
+		case errors.Is(txErr, errFeatureDisabled):
+			httpapi.WriteForbidden(w, r, "feature_disabled", "智能分流未开启或套餐不支持", badMsg)
 		case errors.Is(txErr, errVersionConflict):
 			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "版本已过期", "该资源已被其他人或审核流程更新，请重新加载后再提交。", nil)
 		case errors.Is(txErr, errBadTransition):

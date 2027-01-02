@@ -133,24 +133,60 @@ type InsightsRecentEvent struct {
 	IsBot      bool   `json:"is_bot"`
 }
 
+// InsightsRouteBranchItem 描述智能分流分支分布项（route_kind + variant，低样本 <5 合并至「其他」）。
+type InsightsRouteBranchItem struct {
+	RouteKind string  `json:"route_kind"`
+	Variant   string  `json:"variant"`
+	Label     string  `json:"label"`
+	Count     int64   `json:"count"`
+	Share     float64 `json:"share"`
+}
+
+// InsightsConversionCurrencyTotal 按币种聚合转化金额。
+type InsightsConversionCurrencyTotal struct {
+	Currency   string `json:"currency"`
+	ValueMinor int64  `json:"value_minor"`
+	Count      int64  `json:"count"`
+}
+
+// InsightsConversionEventItem 按事件名聚合真实回传转化。
+type InsightsConversionEventItem struct {
+	EventName string `json:"event_name"`
+	Count     int64  `json:"count"`
+}
+
+// InsightsConversionSummary 为全景报表内嵌的转化归因汇总（无回传严禁伪造）。
+type InsightsConversionSummary struct {
+	HasData         bool                              `json:"has_data"`
+	TotalCount      int64                             `json:"total_count"`
+	UniqueClicks    int64                             `json:"unique_clicks"`
+	LowSampleMerged bool                              `json:"low_sample_merged"`
+	ByCurrency      []InsightsConversionCurrencyTotal `json:"by_currency"`
+	ByEvent         []InsightsConversionEventItem     `json:"by_event"`
+	ByRoute         []InsightsRouteBranchItem         `json:"by_route"`
+}
+
 // InsightsResponse 为 POST /api/v1/workspaces/{wid}/analytics/insights 的完整响应。
 type InsightsResponse struct {
-	AsOf         string                  `json:"as_of"`
-	TimeZone     string                  `json:"time_zone"`
-	EdgeNode     InsightsEdgeNode        `json:"edge_node"`
-	Totals       InsightsTotals          `json:"totals"`
-	Timeseries   []InsightsSeriesPoint   `json:"timeseries"`
-	Countries    []InsightsCountry       `json:"countries"`
-	CNProvinces  []InsightsProvince      `json:"cn_provinces"`
-	Cities       []Bucket                `json:"cities"`
-	Outcomes     []InsightsDimensionItem `json:"outcomes"`
-	Devices      []InsightsDimensionItem `json:"devices"`
-	OSes         []InsightsDimensionItem `json:"oses"`
-	Browsers     []InsightsDimensionItem `json:"browsers"`
-	Referers     []InsightsDimensionItem `json:"referers"`
-	UTMSources   []InsightsDimensionItem `json:"utm_sources"`
-	TopResources []InsightsTopResource   `json:"top_resources"`
-	RecentEvents []InsightsRecentEvent   `json:"recent_events"`
+	AsOf              string                     `json:"as_of"`
+	TimeZone          string                     `json:"time_zone"`
+	EdgeNode          InsightsEdgeNode           `json:"edge_node"`
+	Totals            InsightsTotals             `json:"totals"`
+	Timeseries        []InsightsSeriesPoint      `json:"timeseries"`
+	Countries         []InsightsCountry          `json:"countries"`
+	CNProvinces       []InsightsProvince         `json:"cn_provinces"`
+	Cities            []Bucket                   `json:"cities"`
+	Outcomes          []InsightsDimensionItem    `json:"outcomes"`
+	Devices           []InsightsDimensionItem    `json:"devices"`
+	OSes              []InsightsDimensionItem    `json:"oses"`
+	Browsers          []InsightsDimensionItem    `json:"browsers"`
+	Referers          []InsightsDimensionItem    `json:"referers"`
+	UTMSources        []InsightsDimensionItem    `json:"utm_sources"`
+	RouteBreakdown    []InsightsRouteBranchItem  `json:"route_breakdown"`
+	LowSampleMerged   bool                       `json:"low_sample_merged"`
+	ConversionSummary *InsightsConversionSummary `json:"conversion_summary,omitempty"`
+	TopResources      []InsightsTopResource      `json:"top_resources"`
+	RecentEvents      []InsightsRecentEvent      `json:"recent_events"`
 }
 
 // edgeNodeMeta 返回当前服务节点信息。
@@ -876,6 +912,11 @@ FORMAT JSONEachRow`, expr, where, extraCond)
 	referers := toDimensionItems(queryCountMap("if(referer_host = '', '直接访问', referer_host)", "AND event_type != 'status'"), nil, 15)
 	utmSources := toDimensionItems(queryCountMap("if(utm_source = '', '无', utm_source)", "AND event_type != 'status'"), nil, 15)
 
+	// 6.5 智能分流分支分布（route_kind + variant，低样本 <5 合并至「其他」R08）
+	routeBreakdown, lowSampleMerged := s.queryRouteBreakdown(ctx, where)
+	// 6.6 真实转化归因汇总（读取 PG conversion_events，无回传返回 has_data=false R09）
+	convSummary := s.queryInsightsConversions(ctx, wid, fromT, toT, resID)
+
 	// 7. Top 资源（反查 PG 真实标题/slug/kind）
 	topResources := make([]InsightsTopResource, 0)
 	topResSQL := fmt.Sprintf(`
@@ -961,21 +1002,195 @@ FORMAT JSONEachRow`, where)
 	}
 
 	httpx.WriteJSON(w, http.StatusOK, InsightsResponse{
-		AsOf:         time.Now().UTC().Format(time.RFC3339),
-		TimeZone:     "UTC",
-		EdgeNode:     s.edgeNodeMeta(),
-		Totals:       totals,
-		Timeseries:   timeseries,
-		Countries:    countries,
-		CNProvinces:  cnProvinces,
-		Cities:       cities,
-		Outcomes:     outcomes,
-		Devices:      devices,
-		OSes:         oses,
-		Browsers:     browsers,
-		Referers:     referers,
-		UTMSources:   utmSources,
-		TopResources: topResources,
-		RecentEvents: recentEvents,
+		AsOf:              time.Now().UTC().Format(time.RFC3339),
+		TimeZone:          "UTC",
+		EdgeNode:          s.edgeNodeMeta(),
+		Totals:            totals,
+		Timeseries:        timeseries,
+		Countries:         countries,
+		CNProvinces:       cnProvinces,
+		Cities:            cities,
+		Outcomes:          outcomes,
+		Devices:           devices,
+		OSes:              oses,
+		Browsers:          browsers,
+		Referers:          referers,
+		UTMSources:        utmSources,
+		RouteBreakdown:    routeBreakdown,
+		LowSampleMerged:   lowSampleMerged,
+		ConversionSummary: convSummary,
+		TopResources:      topResources,
+		RecentEvents:      recentEvents,
 	})
+}
+
+func formatInsightsRouteLabel(routeKind, variant string) string {
+	switch strings.ToLower(strings.TrimSpace(routeKind)) {
+	case "device":
+		return "设备分流"
+	case "geo":
+		return "地域分流"
+	case "ab":
+		if strings.TrimSpace(variant) != "" {
+			return "A/B 分支 · " + strings.TrimSpace(variant)
+		}
+		return "A/B 分流"
+	case "default", "":
+		return "默认地址"
+	case "other":
+		return "其他"
+	default:
+		return routeKind
+	}
+}
+
+func (s *Service) queryRouteBreakdown(ctx context.Context, where string) ([]InsightsRouteBranchItem, bool) {
+	sqlStr := fmt.Sprintf(`
+SELECT
+    if(route_kind = '', 'default', route_kind) AS rk,
+    variant AS va,
+    toInt64(count()) AS c
+FROM analytics_events FINAL
+WHERE %s AND event_type != 'status'
+GROUP BY rk, va
+ORDER BY c DESC
+LIMIT 50
+FORMAT JSONEachRow`, where)
+	rawB, err := s.queryCHRaw(ctx, sqlStr)
+	if err != nil {
+		return []InsightsRouteBranchItem{}, false
+	}
+	var kept []InsightsRouteBranchItem
+	var totalSum, otherCount int64
+	merged := false
+	for _, line := range strings.Split(strings.TrimSpace(string(rawB)), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var r struct {
+			RK string      `json:"rk"`
+			VA string      `json:"va"`
+			C  json.Number `json:"c"`
+		}
+		if json.Unmarshal([]byte(line), &r) != nil {
+			continue
+		}
+		cnt, _ := parseCHInt64(r.C)
+		if cnt <= 0 {
+			continue
+		}
+		totalSum += cnt
+		if cnt < minRoutingPrivacyCount {
+			otherCount += cnt
+			merged = true
+			continue
+		}
+		kept = append(kept, InsightsRouteBranchItem{
+			RouteKind: r.RK,
+			Variant:   r.VA,
+			Label:     formatInsightsRouteLabel(r.RK, r.VA),
+			Count:     cnt,
+		})
+	}
+	if otherCount > 0 {
+		kept = append(kept, InsightsRouteBranchItem{
+			RouteKind: "other",
+			Variant:   "",
+			Label:     "其他",
+			Count:     otherCount,
+		})
+	}
+	for i := range kept {
+		if totalSum > 0 {
+			kept[i].Share = round1(float64(kept[i].Count) * 100 / float64(totalSum))
+		}
+	}
+	sort.Slice(kept, func(i, j int) bool {
+		if kept[i].Count != kept[j].Count {
+			return kept[i].Count > kept[j].Count
+		}
+		return kept[i].Label < kept[j].Label
+	})
+	if kept == nil {
+		kept = []InsightsRouteBranchItem{}
+	}
+	return kept, merged
+}
+
+func (s *Service) queryInsightsConversions(ctx context.Context, wid uuid.UUID, fromT, toT time.Time, resID *uuid.UUID) *InsightsConversionSummary {
+	out := &InsightsConversionSummary{
+		ByCurrency: []InsightsConversionCurrencyTotal{},
+		ByEvent:    []InsightsConversionEventItem{},
+		ByRoute:    []InsightsRouteBranchItem{},
+	}
+	if s.Pool == nil {
+		return out
+	}
+	args := []any{wid, fromT, toT}
+	where := "workspace_id = $1 AND revoked_at IS NULL AND occurred_at >= $2 AND occurred_at < $3"
+	if resID != nil {
+		where += " AND resource_id = $4"
+		args = append(args, *resID)
+	}
+	if err := s.Pool.QueryRow(ctx, `SELECT COUNT(*), COUNT(DISTINCT click_id) FROM conversion_events WHERE `+where, args...).Scan(&out.TotalCount, &out.UniqueClicks); err != nil {
+		// 迁移 016 尚未应用或 DB 暂不可达时返回空转化态，严禁伪造数据
+		return out
+	}
+	if out.TotalCount == 0 {
+		return out
+	}
+	out.HasData = true
+
+	if rows, err := s.Pool.Query(ctx, `SELECT trim(currency), COALESCE(SUM(value_minor), 0), COUNT(*) FROM conversion_events WHERE `+where+` GROUP BY trim(currency) ORDER BY COUNT(*) DESC`, args...); err == nil {
+		for rows.Next() {
+			var c InsightsConversionCurrencyTotal
+			if rows.Scan(&c.Currency, &c.ValueMinor, &c.Count) == nil {
+				out.ByCurrency = append(out.ByCurrency, c)
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := s.Pool.Query(ctx, `SELECT event_name, COUNT(*) FROM conversion_events WHERE `+where+` GROUP BY event_name ORDER BY COUNT(*) DESC LIMIT 20`, args...); err == nil {
+		for rows.Next() {
+			var e InsightsConversionEventItem
+			if rows.Scan(&e.EventName, &e.Count) == nil {
+				out.ByEvent = append(out.ByEvent, e)
+			}
+		}
+		rows.Close()
+	}
+	if rows, err := s.Pool.Query(ctx, `SELECT route_kind, variant, COUNT(*) FROM conversion_events WHERE `+where+` GROUP BY route_kind, variant ORDER BY COUNT(*) DESC`, args...); err == nil {
+		var otherCnt int64
+		for rows.Next() {
+			var rk, va string
+			var cnt int64
+			if rows.Scan(&rk, &va, &cnt) != nil {
+				continue
+			}
+			if cnt < minRoutingPrivacyCount {
+				otherCnt += cnt
+				out.LowSampleMerged = true
+				continue
+			}
+			out.ByRoute = append(out.ByRoute, InsightsRouteBranchItem{
+				RouteKind: rk,
+				Variant:   va,
+				Label:     formatInsightsRouteLabel(rk, va),
+				Count:     cnt,
+				Share:     round1(float64(cnt) * 100 / float64(out.TotalCount)),
+			})
+		}
+		rows.Close()
+		if otherCnt > 0 {
+			out.ByRoute = append(out.ByRoute, InsightsRouteBranchItem{
+				RouteKind: "other",
+				Variant:   "",
+				Label:     "其他",
+				Count:     otherCnt,
+				Share:     round1(float64(otherCnt) * 100 / float64(out.TotalCount)),
+			})
+		}
+	}
+	return out
 }

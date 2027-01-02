@@ -287,7 +287,20 @@
             "editorial_serif",
             "bento_grid",
             "neo_brutal",
-            "sunset_mesh"
+            "sunset_mesh",
+            "paper_note",
+            "gallery_frame",
+            "business_card",
+            "podcast_show",
+            "product_catalog",
+            "photo_book",
+            "reading_list",
+            "event_schedule",
+            "resume_sheet",
+            "music_album",
+            "works_index",
+            "club_notice",
+            "travel_journal"
           ]
         },
         "layout": {
@@ -842,7 +855,7 @@
             "minLength": 1,
             "maxLength": 48
           },
-          "maxItems": 100
+          "maxItems": 20
         },
         "mobile_deep_links": {
           "$ref": "#/$defs/Devices"
@@ -856,6 +869,18 @@
         },
         "ab_testing": {
           "$ref": "#/$defs/AB"
+        },
+        "smart_enabled": {
+          "type": "boolean"
+        },
+        "rule_version": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "attribution_window_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
         }
       },
       "additionalProperties": false
@@ -959,9 +984,9 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 32
           },
-          "maxItems": 100
+          "maxItems": 50
         },
         "url": {
           "type": "string",

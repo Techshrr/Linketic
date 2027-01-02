@@ -7,10 +7,11 @@ import {
   type ResourceWithETag,
 } from "./api";
 import type { components } from "@linketic/api-client";
+import { BIO_THEME_REGISTRY, type BioThemeId } from "./bioThemes";
 
+export type BioTheme = components["schemas"]["Theme"];
 export type BioDoc = components["schemas"]["Bio"];
 export type BioBlock = components["schemas"]["Block"];
-export type BioTheme = components["schemas"]["Theme"];
 export type BioProfile = components["schemas"]["Profile"];
 export type BioSeo = components["schemas"]["Seo"];
 export type BioDraftResponse = components["schemas"]["Draft"];
@@ -135,19 +136,14 @@ export async function publishBioDraft(
 }
 
 export const BIO_THEMES: Array<{
-  id: BioTheme["preset_id"];
+  id: BioThemeId;
   label: string;
   available: boolean;
-}> = [
-  { id: "minimal_light", label: "简明白", available: true },
-  { id: "carbon_dark", label: "深色碳黑", available: true },
-  { id: "emerald_glow", label: "翡翠微光", available: false },
-  { id: "glass_frost", label: "磨砂玻璃", available: false },
-  { id: "editorial_serif", label: "杂志衬线", available: false },
-  { id: "bento_grid", label: "便当网格", available: false },
-  { id: "neo_brutal", label: "新粗野主义", available: false },
-  { id: "sunset_mesh", label: "落日渐变", available: false },
-];
+}> = BIO_THEME_REGISTRY.map((t) => ({
+  id: t.id,
+  label: t.label,
+  available: t.free,
+}));
 
 export function makeDefaultBioDoc(displayName: string): BioDoc {
   return {

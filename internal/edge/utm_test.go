@@ -862,7 +862,15 @@ func TestMaliciousFallbackURLBlockedByModeration(t *testing.T) {
 		t.Fatalf("备用地址扫描超时应 fail-closed 为 draft/error: state=%s review=%s", st, rv)
 	}
 
-	// 4. error + blocked 混合 -> blocked 优先
+	// 4. error + blocked 混合 -> blocked 优先（需开启智能分流开关并绑定含 smart 权益套餐）
+	var smartPlanID uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT id FROM plan_versions WHERE COALESCE((limits->>'smart')::boolean, false) = true ORDER BY revision ASC LIMIT 1`).Scan(&smartPlanID); err != nil {
+		t.Fatalf("未找到支持 smart 的套餐版本: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE workspaces SET plan_id = $1 WHERE id = $2`, smartPlanID, wid); err != nil {
+		t.Fatalf("切换 smart 测试套餐失败: %v", err)
+	}
+	resSvc.SetEnableSmartRouting(true)
 	recScanner.reset()
 	c4 := createURL(`{
 		"domain_id":"` + did.String() + `","resource_type":"url","slug":"mixfb1",

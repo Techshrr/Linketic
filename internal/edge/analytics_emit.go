@@ -34,11 +34,33 @@ func (s *Service) emitStatusEvent(r *http.Request, entry RouteEntry, httpStatus 
 }
 
 func (s *Service) emitAnalyticsEventWithOutcome(r *http.Request, entry RouteEntry, eventType string, httpStatus uint16, outcome string, isBot bool, servedBytes uint64, variant string) {
+	s.emitRoutingAnalyticsEvent(r, entry, eventType, httpStatus, outcome, isBot, servedBytes, variant, "", 0)
+}
+
+func (s *Service) emitRoutingAnalyticsEvent(r *http.Request, entry RouteEntry, eventType string, httpStatus uint16, outcome string, isBot bool, servedBytes uint64, variant, routeKind string, ruleVersion uint64) {
 	if s.Analytics == nil || entry.WorkspaceID == "" || entry.ResourceID == "" {
 		return
 	}
 	now := time.Now().UTC()
 	meta := analytics.ExtractRequestMeta(r, isBot)
+	// 若资源显式配置了 UTM 模板，则点击事件同口径记录显式 UTM（显式模板优先）
+	if entry.Routing.UTM != nil {
+		if entry.Routing.UTM.Source != nil && strings.TrimSpace(*entry.Routing.UTM.Source) != "" {
+			meta.UTMSource = strings.TrimSpace(*entry.Routing.UTM.Source)
+		}
+		if entry.Routing.UTM.Medium != nil && strings.TrimSpace(*entry.Routing.UTM.Medium) != "" {
+			meta.UTMMedium = strings.TrimSpace(*entry.Routing.UTM.Medium)
+		}
+		if entry.Routing.UTM.Campaign != nil && strings.TrimSpace(*entry.Routing.UTM.Campaign) != "" {
+			meta.UTMCampaign = strings.TrimSpace(*entry.Routing.UTM.Campaign)
+		}
+		if entry.Routing.UTM.Content != nil && strings.TrimSpace(*entry.Routing.UTM.Content) != "" {
+			meta.UTMContent = strings.TrimSpace(*entry.Routing.UTM.Content)
+		}
+		if entry.Routing.UTM.Term != nil && strings.TrimSpace(*entry.Routing.UTM.Term) != "" {
+			meta.UTMTerm = strings.TrimSpace(*entry.Routing.UTM.Term)
+		}
+	}
 	visitorHex := analytics.ComputeVisitorDay(s.AnalyticsDailyKey, entry.WorkspaceID, now, meta.ClientIP, meta.UALabel())
 
 	days := entry.RetentionDays
@@ -94,6 +116,8 @@ func (s *Service) emitAnalyticsEventWithOutcome(r *http.Request, entry RouteEntr
 		UTMContent:    meta.UTMContent,
 		UTMTerm:       meta.UTMTerm,
 		Variant:       variant,
+		RouteKind:     routeKind,
+		RuleVersion:   ruleVersion,
 		IsBot:         botFlag,
 		IsTest:        0,
 		ServedBytes:   servedBytes,

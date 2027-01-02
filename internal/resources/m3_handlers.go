@@ -1122,7 +1122,18 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 				"policy_version": newPolicyVer,
 			})
 		}
-		// url 资源恢复需重新进入 draft + pending + resource.scan 审核
+		// url 资源恢复需校验高级路由权益门禁（防回滚绕过权益）并重新进入 draft + pending + resource.scan 审核
+		routingCfg := parseRoutingPayloadSafe(routing)
+		if HasAdvancedRoutingRules(routingCfg) {
+			allowed, _, err := s.checkSmartRoutingAllowed(r.Context(), wid)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				return errFeatureDisabled
+			}
+		}
+		// 存量保护：仅当快照本身已显式 smart_enabled: true 时才保持启用，绝不将历史存档自动升级为生效态
 		if _, err := pgtx.Exec(r.Context(), `
 			UPDATE resources
 			SET title = $2, target_url = $3, routing = $4, state = 'draft', review = 'pending',
@@ -1169,6 +1180,8 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(txErr, errForbidden):
 			httpapi.WriteForbidden(w, r, "forbidden", "权限不足", "普通成员仅可回退自己创建的资源版本。")
+		case errors.Is(txErr, errFeatureDisabled):
+			httpapi.WriteForbidden(w, r, "feature_disabled", "智能分流未开启或套餐不支持", "当前环境未开启智能分流或工作空间套餐不含该权益，无法恢复含高级分流规则的版本。")
 		case errors.Is(txErr, errConflict):
 			httpx.WriteProblem(w, r, http.StatusPreconditionFailed, "version_conflict", "资源版本冲突", "该资源已被更新，请刷新后重试。", nil)
 		case errors.Is(txErr, errNotRestorable):
@@ -1194,10 +1207,13 @@ func (s *Service) HandleRestoreVersion(w http.ResponseWriter, r *http.Request) {
 
 // --- 模拟预览（不扣次数、不记流量） ---
 
-// PreviewInput 对应 PreviewInput。
+// PreviewInput 对应 PreviewInput（扩展 region/bucket/query 支持 R01/R02/R03/R04/R07 命中解释模拟）。
 type PreviewInput struct {
-	Country *string `json:"country"`
-	Device  *string `json:"device"`
+	Country *string             `json:"country,omitempty"`
+	Region  *string             `json:"region,omitempty"`
+	Device  *string             `json:"device,omitempty"`
+	Bucket  *int                `json:"bucket,omitempty"`
+	Query   map[string][]string `json:"query,omitempty"`
 }
 
 // HandlePreview 处理 POST /api/v1/workspaces/{wid}/resources/{id}/preview。
@@ -1225,6 +1241,10 @@ func (s *Service) HandlePreview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if input.Bucket != nil && (*input.Bucket < 0 || *input.Bucket >= 100) {
+		httpapi.WriteBadRequest(w, r, "bucket 需为 0–99 之间的整数。", map[string]string{"bucket": "需在 0–99 之间"})
+		return
+	}
 	detail, createdBy, err := s.loadDetail(r.Context(), wid, resID)
 	if err != nil {
 		httpapi.WriteNotFound(w, r)
@@ -1232,20 +1252,25 @@ func (s *Service) HandlePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{
 		"outcome": detail.EffectiveStatus,
+		"kind":    "default",
 		"rule":    "default",
 	}
 	// ENG-P1-08：viewer 与非创建者 member 严禁通过预览接口窥探原始 target_url
 	canSeeTarget := role == "owner" || role == "admin" || (role == "member" && createdBy == p.UserID)
 	if canSeeTarget && detail.EffectiveStatus == "active" && detail.TargetURL != nil {
 		if detail.ResourceType == "url" {
-			var parsed RoutingRulesPayload
-			if len(detail.RoutingRules) > 0 {
-				_ = json.Unmarshal(detail.RoutingRules, &parsed)
+			parsed := parseRoutingPayloadSafe(detail.RoutingRules)
+			smartAllowed, smartReason, _ := s.checkSmartRoutingAllowed(r.Context(), wid)
+			smartActive := smartAllowed && parsed.SmartEnabled != nil && *parsed.SmartEnabled
+			for k, v := range explainPreviewSelection(*detail.TargetURL, parsed, input, smartActive, smartReason) {
+				out[k] = v
 			}
-			out["url"] = MergeUTM(*detail.TargetURL, parsed.UTM)
 		} else {
 			out["url"] = *detail.TargetURL
+			out["target_url"] = *detail.TargetURL
 		}
+	} else if detail.EffectiveStatus != "active" {
+		out["reason"] = "当前资源非可分发状态（" + detail.EffectiveStatus + "），审核未通过、暂停或封禁前绝不执行分流。"
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }

@@ -91,15 +91,24 @@ type Envelope struct {
 	Data        map[string]any `json:"data"`
 }
 
+// DefaultSignatureMaxSkew 为接收方推荐与校验的默认时间戳容差（±300 秒）。
+const DefaultSignatureMaxSkew = 300 * time.Second
+
+// SignatureVersion 为冻结的出站 Webhook 签名版本标识。
+const SignatureVersion = "v1"
+
 // DeliveryRequest 描述单次出站 Webhook 签名投递请求。
 type DeliveryRequest struct {
-	EndpointID uuid.UUID
-	EventID    uuid.UUID
-	EventName  string
-	TargetURL  string
-	Secret     string
-	Payload    []byte
-	Now        time.Time
+	EndpointID     uuid.UUID
+	EventID        uuid.UUID
+	AttemptID      uuid.UUID
+	EventName      string
+	TargetURL      string
+	Secret         string
+	PreviousSecret string
+	KeyVersion     int
+	Payload        []byte
+	Now            time.Time
 }
 
 // AAD 返回 Webhook 签名密钥加解密时绑定的 AAD。
@@ -230,13 +239,98 @@ func ValidateEvents(raw []string) ([]string, error) {
 	return out, nil
 }
 
-// ComputeSignature 生成标准 HMAC-SHA256 签名头（t=<unix>,v1=<hex>）。
-func ComputeSignature(secret string, timestamp int64, body []byte) string {
+// ComputeSignatureV1Hex 计算单个 v1 HMAC-SHA256 签名十六进制摘要（基于原始字节 <timestamp>.<body>）。
+func ComputeSignatureV1Hex(secret string, timestamp int64, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(strconv.FormatInt(timestamp, 10)))
 	mac.Write([]byte("."))
 	mac.Write(body)
-	return fmt.Sprintf("t=%d,v1=%s", timestamp, hex.EncodeToString(mac.Sum(nil)))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// ComputeSignature 生成标准 HMAC-SHA256 签名头（t=<unix>,v1=<hex>）。
+func ComputeSignature(secret string, timestamp int64, body []byte) string {
+	return fmt.Sprintf("t=%d,v1=%s", timestamp, ComputeSignatureV1Hex(secret, timestamp, body))
+}
+
+// ComputeDualSignature 在密钥轮换过渡期内生成双签头：t=<unix>,v1=<newHex>,v1=<oldHex>。
+// 当 prevSecret 为空或与新密钥相同时，仅输出单签 t=<unix>,v1=<newHex>。
+func ComputeDualSignature(secret, prevSecret string, timestamp int64, body []byte) string {
+	newHex := ComputeSignatureV1Hex(secret, timestamp, body)
+	if prevSecret == "" || prevSecret == secret {
+		return fmt.Sprintf("t=%d,v1=%s", timestamp, newHex)
+	}
+	oldHex := ComputeSignatureV1Hex(prevSecret, timestamp, body)
+	return fmt.Sprintf("t=%d,v1=%s,v1=%s", timestamp, newHex, oldHex)
+}
+
+// VerifySignature 按冻结规范校验 X-Linketic-Signature 头（支持多 v1 双签、±maxSkew 容差与恒定时间比对）。
+func VerifySignature(sigHeader string, body []byte, secrets []string, now time.Time, maxSkew time.Duration) error {
+	if maxSkew <= 0 {
+		maxSkew = DefaultSignatureMaxSkew
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var (
+		hasTS bool
+		ts    int64
+		sigs  []string
+	)
+	for _, part := range strings.Split(strings.TrimSpace(sigHeader), ",") {
+		part = strings.TrimSpace(part)
+		k, v, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		v = strings.TrimSpace(v)
+		switch k {
+		case "t":
+			if hasTS {
+				return errors.New("签名头包含重复时间戳")
+			}
+			parsed, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || parsed <= 0 {
+				return errors.New("签名时间戳格式无效")
+			}
+			ts = parsed
+			hasTS = true
+		case "v1":
+			if v != "" {
+				sigs = append(sigs, strings.ToLower(v))
+			}
+		}
+	}
+	if !hasTS || len(sigs) == 0 {
+		return errors.New("签名头缺少有效的时间戳或 v1 签名")
+	}
+	diff := now.UTC().Sub(time.Unix(ts, 0).UTC())
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > maxSkew {
+		return errors.New("签名时间戳超出允许容差范围")
+	}
+	for _, secret := range secrets {
+		if secret == "" {
+			continue
+		}
+		wantBytes, err := hex.DecodeString(ComputeSignatureV1Hex(secret, ts, body))
+		if err != nil {
+			continue
+		}
+		for _, candidate := range sigs {
+			gotBytes, decErr := hex.DecodeString(candidate)
+			if decErr != nil || len(gotBytes) != len(wantBytes) {
+				continue
+			}
+			if hmac.Equal(gotBytes, wantBytes) {
+				return nil
+			}
+		}
+	}
+	return errors.New("HMAC 签名校验未通过")
 }
 
 // NewSafeHTTPClient 返回带连接级防 SSRF 与禁重定向保护的出站 HTTP 客户端。
@@ -303,7 +397,11 @@ func deliverSignedInternal(ctx context.Context, client *http.Client, req Deliver
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	sig := ComputeSignature(req.Secret, now.Unix(), req.Payload)
+	sig := ComputeDualSignature(req.Secret, req.PreviousSecret, now.Unix(), req.Payload)
+	keyVersion := req.KeyVersion
+	if keyVersion < 1 {
+		keyVersion = 1
+	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(req.Payload))
 	if err != nil {
@@ -313,7 +411,12 @@ func deliverSignedInternal(ctx context.Context, client *http.Client, req Deliver
 	httpReq.Header.Set("User-Agent", "Linketic-Webhook/1.0")
 	httpReq.Header.Set("X-Linketic-Event", eventName)
 	httpReq.Header.Set("X-Linketic-Delivery", req.EventID.String())
+	if req.AttemptID != uuid.Nil {
+		httpReq.Header.Set("X-Linketic-Attempt", req.AttemptID.String())
+	}
 	httpReq.Header.Set("X-Linketic-Timestamp", strconv.FormatInt(now.Unix(), 10))
+	httpReq.Header.Set("X-Linketic-Signature-Version", SignatureVersion)
+	httpReq.Header.Set("X-Linketic-Key-Version", strconv.Itoa(keyVersion))
 	httpReq.Header.Set("X-Linketic-Signature", sig)
 
 	resp, err := client.Do(httpReq)

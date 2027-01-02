@@ -13,20 +13,34 @@ import {
   Select,
   StatusBadge,
   TextInput,
+  X,
   useFeedback,
 } from "@linketic/ui";
 import { DashboardShell } from "../components/DashboardShell";
 import { StepUpDialog } from "../components/StepUpDialog";
-import { ApiError, formatApiError } from "../lib/api";
+import { ApiError, createIdempotencyKey, formatApiError } from "../lib/api";
 import {
+  HOOK_DELIVERY_FILTER_OPTIONS,
+  HOOK_ROTATE_GRACE_OPTIONS,
+  formatHookErrorCode,
+  formatReplayBlockedReason,
+  getHookDeliveryStatusMeta,
   issueApiKey,
   issueHook,
   listApiKeys,
+  listHookDeliveries,
   listHooks,
+  replayHookDelivery,
   revokeApiKey,
   revokeHook,
+  revokePreviousHookSecret,
+  rotateHookSecret,
   type ApiKeyItem,
+  type HookDeliveryDetailItem,
+  type HookDeliveryFilterStatus,
+  type HookDeliverySummary,
   type HookItem,
+  type RotateHookSecretResult,
 } from "../lib/apiM6";
 import { useAuth } from "../lib/auth";
 import { buildScopePrefix, useScope } from "../lib/scope";
@@ -76,6 +90,40 @@ function formatWebhookEventName(key: string): string {
   return WEBHOOK_EVENT_NAME_MAP[key] ?? key;
 }
 
+function renderLastDeliveryMeta(delivery: HookDeliverySummary | null | undefined) {
+  if (delivery?.status === "dead_letter") {
+    const timeIso = delivery.finished_at ?? delivery.created_at;
+    const parts = [
+      formatWebhookEventName(delivery.event),
+      typeof delivery.http_status === "number" ? `HTTP ${delivery.http_status}` : null,
+      `尝试 ${delivery.attempts} 次`,
+      delivery.last_error_code ? formatHookErrorCode(delivery.last_error_code) : null,
+      timeIso ? `进入死信于 ${formatDateTime(timeIso)}` : null,
+    ].filter(Boolean);
+    return {
+      tone: "danger" as const,
+      headline: "已进入死信（重试耗尽）",
+      detail: parts.join(" · "),
+    };
+  }
+  return formatHookDeliverySummary(
+    delivery as Parameters<typeof formatHookDeliverySummary>[0],
+    formatWebhookEventName,
+    formatDateTime,
+  );
+}
+
+function dedupeDeliveries(items: HookDeliveryDetailItem[]): HookDeliveryDetailItem[] {
+  const seen = new Set<string>();
+  const out: HookDeliveryDetailItem[] = [];
+  for (const item of items) {
+    if (seen.has(item.event_id)) continue;
+    seen.add(item.event_id);
+    out.push(item);
+  }
+  return out;
+}
+
 export function DevelopersPage() {
   const { slug } = useParams({ from: "/w/$slug/developers" });
   const { user, workspaces, loading } = useAuth();
@@ -94,7 +142,23 @@ export function DevelopersPage() {
   const [hookEvents, setHookEvents] = useState<string[]>(["resource.created"]);
   const [hookSubmitting, setHookSubmitting] = useState(false);
   const [issuedHookSecret, setIssuedHookSecret] = useState<string | null>(null);
+  const [rotatedHookSecret, setRotatedHookSecret] = useState<{
+    url: string;
+    result: RotateHookSecretResult;
+  } | null>(null);
   const [revokeHookTarget, setRevokeHookTarget] = useState<HookItem | null>(null);
+  const [rotateHookTarget, setRotateHookTarget] = useState<HookItem | null>(null);
+  const [rotateGraceHours, setRotateGraceHours] = useState<number>(24);
+  const [rotatingHook, setRotatingHook] = useState(false);
+  const [revokePrevTarget, setRevokePrevTarget] = useState<HookItem | null>(null);
+  const [deliveriesHook, setDeliveriesHook] = useState<HookItem | null>(null);
+  const [deliveryFilter, setDeliveryFilter] = useState<HookDeliveryFilterStatus>("all");
+  const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
+  const [replayTarget, setReplayTarget] = useState<HookDeliveryDetailItem | null>(null);
+  const [replayReason, setReplayReason] = useState("");
+  const [replayIdempotencyKey, setReplayIdempotencyKey] = useState<string>("");
+  const [replaySubmitting, setReplaySubmitting] = useState(false);
+  const [dialogMsg, setDialogMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
   const [msg, setMsg] = useFeedback<{ tone: "ok" | "warn" | "danger"; text: string }>();
   const [stepUpOpen, setStepUpOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => Promise<void>) | null>(null);
@@ -103,7 +167,7 @@ export function DevelopersPage() {
     setWorkspaceScope({ workspaceId: wid ?? null, workspaceSlug: slug });
   }, [wid, slug, setWorkspaceScope]);
 
-  // 切空间立即清空明文密钥、待撤目标与核验状态，杜绝跨空间泄漏
+  // 切空间立即清空明文密钥、待撤目标、弹层与核验状态，杜绝跨空间泄漏
   useEffect(() => {
     setLabel("");
     setSelectedScopes(["resources.read"]);
@@ -113,11 +177,44 @@ export function DevelopersPage() {
     setHookUrl("");
     setHookEvents(["resource.created"]);
     setIssuedHookSecret(null);
+    setRotatedHookSecret(null);
     setRevokeHookTarget(null);
+    setRotateHookTarget(null);
+    setRotateGraceHours(24);
+    setRotatingHook(false);
+    setRevokePrevTarget(null);
+    setDeliveriesHook(null);
+    setDeliveryFilter("all");
+    setExpandedEventId(null);
+    setReplayTarget(null);
+    setReplayReason("");
+    setReplayIdempotencyKey("");
+    setReplaySubmitting(false);
+    setDialogMsg(null);
     setStepUpOpen(false);
     setPendingAction(null);
     setMsg(null);
   }, [wid, setMsg]);
+
+  // Esc 关闭投递记录或密钥轮换弹窗
+  useEffect(() => {
+    if (!deliveriesHook && !rotateHookTarget) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (stepUpOpen || replaySubmitting || rotatingHook) return;
+      if (rotateHookTarget) {
+        setRotateHookTarget(null);
+        return;
+      }
+      if (deliveriesHook) {
+        setDeliveriesHook(null);
+        setReplayTarget(null);
+        setDialogMsg(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deliveriesHook, rotateHookTarget, stepUpOpen, replaySubmitting, rotatingHook]);
 
   const isOwner = currentWs?.role === "owner";
 
@@ -136,11 +233,34 @@ export function DevelopersPage() {
     enabled: Boolean(user && wid && isOwner),
   });
 
+  const deliveriesQuery = useInfiniteQuery({
+    queryKey: [...basePrefix, "hook-deliveries", deliveriesHook?.id ?? "", deliveryFilter],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) =>
+      listHookDeliveries(
+        wid as string,
+        deliveriesHook?.id as string,
+        { status: deliveryFilter, cursor: pageParam, limit: 20 },
+        signal,
+      ),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
+    enabled: Boolean(user && wid && isOwner && deliveriesHook?.id),
+  });
+
   const keys = keysQuery.data ?? [];
   const hooks = useMemo(
     () => flattenPagesById(hooksQuery.data?.pages),
     [hooksQuery.data?.pages],
   );
+  const deliveryItems = useMemo(() => {
+    const merged: HookDeliveryDetailItem[] = [];
+    for (const page of deliveriesQuery.data?.pages ?? []) {
+      if (Array.isArray(page?.items)) merged.push(...page.items);
+    }
+    return dedupeDeliveries(merged);
+  }, [deliveriesQuery.data?.pages]);
+
+  const latestDeliveryMeta = deliveriesQuery.data?.pages?.[0];
   const deliveryEnabled = useMemo(
     () => getGlobalDeliveryEnabled(hooksQuery.data?.pages),
     [hooksQuery.data?.pages],
@@ -152,8 +272,12 @@ export function DevelopersPage() {
     Boolean(hooksQuery.hasNextPage),
   );
 
-  const runWithStepUp = async (fn: () => Promise<void>) => {
-    setMsg(null);
+  const runWithStepUp = async (fn: () => Promise<void>, inDeliveriesDialog = false) => {
+    if (inDeliveriesDialog) {
+      setDialogMsg(null);
+    } else {
+      setMsg(null);
+    }
     try {
       await fn();
     } catch (err) {
@@ -162,7 +286,12 @@ export function DevelopersPage() {
         setStepUpOpen(true);
         return;
       }
-      setMsg({ tone: "danger", text: formatApiError(err) });
+      const text = formatApiError(err);
+      if (inDeliveriesDialog) {
+        setDialogMsg({ tone: "danger", text });
+      } else {
+        setMsg({ tone: "danger", text });
+      }
     }
   };
 
@@ -226,6 +355,7 @@ export function DevelopersPage() {
           events: hookEvents,
         });
         setIssuedHookSecret(issued.secret);
+        setRotatedHookSecret(null);
         setHookUrl("");
         setHookEvents(["resource.created"]);
         await hooksQuery.refetch();
@@ -234,6 +364,64 @@ export function DevelopersPage() {
         setHookSubmitting(false);
       }
     });
+  };
+
+  const handleConfirmRotateHook = async () => {
+    const target = rotateHookTarget;
+    if (!target) return;
+    const grace = rotateGraceHours;
+    await runWithStepUp(async () => {
+      setRotatingHook(true);
+      try {
+        const result = await rotateHookSecret(wid, target.id, grace);
+        setRotatedHookSecret({ url: target.url, result });
+        setIssuedHookSecret(null);
+        setRotateHookTarget(null);
+        await hooksQuery.refetch();
+        setMsg({
+          tone: "ok",
+          text:
+            result.prev_secret_expires_at
+              ? `已轮换为密钥 v${result.key_version}，双签过渡期至 ${formatDateTime(result.prev_secret_expires_at)}。`
+              : `已轮换为密钥 v${result.key_version}，旧密钥已立即失效。`,
+        });
+      } finally {
+        setRotatingHook(false);
+      }
+    });
+  };
+
+  const handleOpenReplay = (item: HookDeliveryDetailItem) => {
+    setReplayTarget(item);
+    setReplayReason("");
+    setReplayIdempotencyKey(createIdempotencyKey());
+    setDialogMsg(null);
+  };
+
+  const handleSubmitReplay = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!deliveriesHook || !replayTarget || replaySubmitting) return;
+    const target = replayTarget;
+    const reason = replayReason.trim();
+    const idemKey = replayIdempotencyKey || createIdempotencyKey();
+    if (!replayIdempotencyKey) setReplayIdempotencyKey(idemKey);
+
+    await runWithStepUp(async () => {
+      setReplaySubmitting(true);
+      try {
+        const res = await replayHookDelivery(wid, deliveriesHook.id, target.event_id, reason, idemKey);
+        setReplayTarget(null);
+        setReplayReason("");
+        setReplayIdempotencyKey("");
+        await Promise.all([deliveriesQuery.refetch(), hooksQuery.refetch()]);
+        setDialogMsg({
+          tone: "ok",
+          text: `已加入重放队列（新尝试 ID：${res.attempt_id}）。原事件 ID 保持不变以便接收端幂等去重。`,
+        });
+      } finally {
+        setReplaySubmitting(false);
+      }
+    }, true);
   };
 
   const handleIssue = async (e: FormEvent) => {
@@ -330,12 +518,42 @@ export function DevelopersPage() {
                 copyLabel="复制签名密钥"
               />
               <p className="text-xs">
-                服务端仅加密保存该签名密钥，关闭此提醒后无法再次查看明文；如遗失请停用并重新配置回调。
+                服务端仅加密保存该签名密钥，关闭此提醒后无法再次查看明文；如遗失请通过「轮换密钥」生成新密钥。
               </p>
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={() => setIssuedHookSecret(null)}
+              >
+                我已安全保存，清除明文显示
+              </Button>
+            </div>
+          </Alert>
+        ) : null}
+
+        {rotatedHookSecret ? (
+          <Alert
+            tone="warn"
+            title={`请立即复制轮换后的新签名密钥（密钥 v${rotatedHookSecret.result.key_version}，仅本次显示）`}
+          >
+            <div className="mt-2 space-y-3">
+              <p className="text-xs">
+                目标端点：<code className="lk-mono break-all">{rotatedHookSecret.url}</code>
+              </p>
+              <CopyField
+                label="新 HMAC 签名密钥"
+                value={rotatedHookSecret.result.secret}
+                copyLabel="复制新密钥"
+              />
+              <p className="text-xs">
+                {rotatedHookSecret.result.prev_secret_expires_at
+                  ? `过渡期内平台将同时附带新旧双签（t=<unix>,v1=<new>,v1=<old>），旧密钥将于 ${formatDateTime(rotatedHookSecret.result.prev_secret_expires_at)} 到期；全部接收实例切换完毕后可提前废止旧密钥。`
+                  : "本次轮换未保留过渡期，旧密钥已立即失效，平台仅使用新密钥签名。"}
+              </p>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setRotatedHookSecret(null)}
               >
                 我已安全保存，清除明文显示
               </Button>
@@ -516,7 +734,7 @@ export function DevelopersPage() {
                 <div className="dash-split-aside">
                   <h2 className="dash-split-title">出站通知回调（Webhook）</h2>
                   <p className="dash-split-desc">
-                    仅支持公网 HTTPS 地址（禁止私网、回环与元数据地址）；投递请求附带签名密钥生成的校验头，停用后立即停止发送。
+                    仅支持公网 HTTPS 地址（禁止私网、回环与元数据地址）；支持死信追溯、受控显式重放与双签平滑轮换。
                   </p>
                   {!hooksQuery.isLoading && (!hooksQuery.isError || hooks.length > 0) ? (
                     <p className="lk-tabular text-xs text-[var(--muted)]">{hooksCountLabel}</p>
@@ -615,58 +833,104 @@ export function DevelopersPage() {
                         <ul className="dash-ledger divide-y divide-[var(--line)]">
                           {hooks.map((h) => {
                             const statusMeta = getHookEndpointStatusMeta(h.active, deliveryEnabled);
-                            const lastDeliveryMeta = formatHookDeliverySummary(
-                              h.last_delivery,
-                              formatWebhookEventName,
-                              formatDateTime,
-                            );
+                            const lastDeliveryMeta = renderLastDeliveryMeta(h.last_delivery);
+                            const keyVersion = h.key_version && h.key_version >= 1 ? h.key_version : 1;
+                            const hasPrev = Boolean(h.has_previous_secret && h.prev_secret_expires_at);
                             return (
                               <li
                                 key={h.id}
-                                className="dash-list-row flex flex-wrap items-start justify-between gap-4 px-1 py-4"
+                                className="dash-list-row flex flex-col gap-3 px-1 py-4"
                               >
-                                <div className="min-w-0 flex-1 space-y-2">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <code className="lk-mono break-all text-sm font-medium text-[var(--fg)]">
-                                      {h.url}
-                                    </code>
-                                    <StatusBadge
-                                      tone={statusMeta.tone}
-                                      icon={statusMeta.icon}
-                                      label={statusMeta.label}
-                                    />
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                  <div className="min-w-0 flex-1 space-y-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <code className="lk-mono break-all text-sm font-medium text-[var(--fg)]">
+                                        {h.url}
+                                      </code>
+                                      <StatusBadge
+                                        tone={statusMeta.tone}
+                                        icon={statusMeta.icon}
+                                        label={statusMeta.label}
+                                      />
+                                      <StatusBadge
+                                        tone="neutral"
+                                        dot={false}
+                                        label={`密钥 v${keyVersion}`}
+                                      />
+                                      {hasPrev ? (
+                                        <StatusBadge
+                                          tone="warn"
+                                          label="双签过渡中"
+                                          reason={`旧密钥至 ${formatDateTime(h.prev_secret_expires_at as string)}`}
+                                        />
+                                      ) : null}
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                      {h.events.map((ev) => (
+                                        <span key={ev} title={ev}>
+                                          <StatusBadge tone="neutral" dot={false} label={formatWebhookEventName(ev)} />
+                                        </span>
+                                      ))}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
+                                      <span>最近结果：</span>
+                                      <StatusBadge
+                                        tone={lastDeliveryMeta.tone}
+                                        dot={Boolean(h.last_delivery)}
+                                        label={lastDeliveryMeta.headline}
+                                      />
+                                      {lastDeliveryMeta.detail ? (
+                                        <span className="lk-tabular">{lastDeliveryMeta.detail}</span>
+                                      ) : null}
+                                    </div>
                                   </div>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {h.events.map((ev) => (
-                                      <span key={ev} title={ev}>
-                                        <StatusBadge tone="neutral" dot={false} label={formatWebhookEventName(ev)} />
-                                      </span>
-                                    ))}
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                                    <span>最近结果：</span>
-                                    <StatusBadge
-                                      tone={lastDeliveryMeta.tone}
-                                      dot={Boolean(h.last_delivery)}
-                                      label={lastDeliveryMeta.headline}
-                                    />
-                                    {lastDeliveryMeta.detail ? (
-                                      <span className="lk-tabular">{lastDeliveryMeta.detail}</span>
-                                    ) : null}
-                                  </div>
-                                </div>
-                                <div className="shrink-0">
-                                  {h.active ? (
+                                  <div className="flex shrink-0 flex-wrap items-center gap-2">
                                     <Button
-                                      variant="danger-ghost"
+                                      variant="secondary"
                                       size="sm"
-                                      onClick={() => setRevokeHookTarget(h)}
+                                      onClick={() => {
+                                        setDeliveriesHook(h);
+                                        setDeliveryFilter("all");
+                                        setExpandedEventId(null);
+                                        setReplayTarget(null);
+                                        setDialogMsg(null);
+                                      }}
                                     >
-                                      停用
+                                      投递记录 / 死信
                                     </Button>
-                                  ) : (
-                                    <span className="text-xs text-[var(--muted)]">已停用</span>
-                                  )}
+                                    {h.active ? (
+                                      <>
+                                        <Button
+                                          variant="secondary"
+                                          size="sm"
+                                          onClick={() => {
+                                            setRotateHookTarget(h);
+                                            setRotateGraceHours(24);
+                                          }}
+                                        >
+                                          轮换密钥
+                                        </Button>
+                                        {hasPrev ? (
+                                          <Button
+                                            variant="danger-ghost"
+                                            size="sm"
+                                            onClick={() => setRevokePrevTarget(h)}
+                                          >
+                                            立即废止旧密钥
+                                          </Button>
+                                        ) : null}
+                                        <Button
+                                          variant="danger-ghost"
+                                          size="sm"
+                                          onClick={() => setRevokeHookTarget(h)}
+                                        >
+                                          停用
+                                        </Button>
+                                      </>
+                                    ) : (
+                                      <span className="text-xs text-[var(--muted)]">已停用</span>
+                                    )}
+                                  </div>
                                 </div>
                               </li>
                             );
@@ -742,6 +1006,421 @@ export function DevelopersPage() {
         </div>
       </div>
 
+      {/* 投递记录 / 死信与显式重放弹层 */}
+      {deliveriesHook ? (
+        <div
+          className="lk-dialog-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (replaySubmitting) return;
+            setDeliveriesHook(null);
+            setReplayTarget(null);
+            setDialogMsg(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="hook-deliveries-title"
+            className="lk-dialog max-w-3xl max-h-[88vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <h2 id="hook-deliveries-title" className="lk-dialog-title">
+                  投递记录与死信
+                </h2>
+                <p className="mt-1 break-all text-xs text-[var(--muted)]">
+                  <code className="lk-mono">{deliveriesHook.url}</code>
+                </p>
+              </div>
+              <button
+                type="button"
+                className="lk-icon-btn shrink-0"
+                disabled={replaySubmitting}
+                aria-label="关闭投递记录弹窗"
+                onClick={() => {
+                  setDeliveriesHook(null);
+                  setReplayTarget(null);
+                  setDialogMsg(null);
+                }}
+              >
+                <X size={20} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {dialogMsg ? <Alert tone={dialogMsg.tone}>{dialogMsg.text}</Alert> : null}
+
+              {latestDeliveryMeta && !latestDeliveryMeta.delivery_enabled ? (
+                <Alert tone="warn" title="系统投递已关闭">
+                  当前环境未启用出站 Webhook 投递，人工显式重放已禁用；重新开启后不会自动复活历史抑制记录。
+                </Alert>
+              ) : null}
+
+              {latestDeliveryMeta && !latestDeliveryMeta.endpoint_active ? (
+                <Alert tone="warn" title="端点已停用">
+                  当前回调端点已停用，仅可追溯历史记录，无法执行显式重放。
+                </Alert>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="按投递状态筛选">
+                  {HOOK_DELIVERY_FILTER_OPTIONS.map((opt) => {
+                    const active = deliveryFilter === opt.value;
+                    return (
+                      <Button
+                        key={opt.value}
+                        type="button"
+                        size="sm"
+                        variant={active ? "primary" : "secondary"}
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setDeliveryFilter(opt.value);
+                          setReplayTarget(null);
+                          setExpandedEventId(null);
+                        }}
+                      >
+                        {opt.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => void deliveriesQuery.refetch()}
+                >
+                  刷新
+                </Button>
+              </div>
+
+              <p className="text-xs text-[var(--muted)]">
+                仅保留最近 {latestDeliveryMeta?.retention_days ?? 7} 天内事件支持人工显式重放；重放将保留原事件 ID（X-Linketic-Delivery）并签发全新尝试 ID（X-Linketic-Attempt）。
+              </p>
+
+              {deliveriesQuery.isError ? (
+                <EmptyState
+                  kind="error"
+                  title="加载投递记录失败"
+                  description={formatApiError(deliveriesQuery.error)}
+                  action={
+                    <Button size="sm" variant="secondary" onClick={() => void deliveriesQuery.refetch()}>
+                      重试
+                    </Button>
+                  }
+                />
+              ) : deliveriesQuery.isLoading ? (
+                <ListSkeleton rows={3} showAvatar={false} />
+              ) : deliveryItems.length === 0 ? (
+                <div className="dash-ledger py-6 text-center text-sm text-[var(--muted)]">
+                  当前筛选条件下暂无投递记录。
+                </div>
+              ) : (
+                <ul className="dash-ledger divide-y divide-[var(--line)]">
+                  {deliveryItems.map((item) => {
+                    const stMeta = getHookDeliveryStatusMeta(item.status);
+                    const isExpanded = expandedEventId === item.event_id;
+                    const isReplayingThis = replayTarget?.event_id === item.event_id;
+                    const errCode = item.suppressed_reason ?? item.last_error_code;
+                    return (
+                      <li key={item.event_id} className="space-y-2.5 py-4">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-medium text-[var(--fg)]">
+                                {formatWebhookEventName(item.event)}
+                              </span>
+                              <code className="lk-mono text-xs text-[var(--muted)]">{item.event}</code>
+                              <StatusBadge tone={stMeta.tone} label={stMeta.label} />
+                              {item.is_replay ? (
+                                <StatusBadge tone="neutral" dot={false} label="人工重放" />
+                              ) : null}
+                            </div>
+
+                            <p className="lk-tabular text-xs text-[var(--muted)]">
+                              尝试 {item.attempts} 次
+                              {typeof item.http_status === "number" ? ` · HTTP ${item.http_status}` : ""}
+                              {` · 创建于 ${formatDateTime(item.created_at)}`}
+                              {item.next_at ? ` · 下次重试 ${formatDateTime(item.next_at)}` : ""}
+                              {item.dead_letter_at ? ` · 死信于 ${formatDateTime(item.dead_letter_at)}` : ""}
+                              {!item.dead_letter_at && item.finished_at
+                                ? ` · 结束于 ${formatDateTime(item.finished_at)}`
+                                : ""}
+                            </p>
+
+                            {errCode ? (
+                              <p className="text-xs text-[var(--muted)]">
+                                脱敏原因：{formatHookErrorCode(errCode)}
+                                <code className="lk-mono ml-1.5 text-[11px]">{errCode}</code>
+                              </p>
+                            ) : null}
+
+                            <div className="grid gap-1 text-xs text-[var(--muted)] sm:grid-cols-2">
+                              <span className="lk-mono break-all">
+                                原事件 ID：{item.original_event_id}
+                              </span>
+                              <span className="lk-mono break-all">
+                                最新尝试 ID：{item.last_attempt_id ?? "—"}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 flex-col items-end gap-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {item.attempt_history.length > 0 ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setExpandedEventId(isExpanded ? null : item.event_id)
+                                  }
+                                >
+                                  {isExpanded
+                                    ? "收起尝试明细"
+                                    : `尝试明细（${item.attempt_history.length}）`}
+                                </Button>
+                              ) : null}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={!item.can_replay || replaySubmitting}
+                                onClick={() => handleOpenReplay(item)}
+                              >
+                                显式重放
+                              </Button>
+                            </div>
+                            {!item.can_replay && item.replay_blocked_reason ? (
+                              <span className="max-w-[220px] text-right text-[11px] text-[var(--muted)]">
+                                {formatReplayBlockedReason(item.replay_blocked_reason)}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {isReplayingThis ? (
+                          <form
+                            onSubmit={(e) => void handleSubmitReplay(e)}
+                            className="space-y-3 rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] p-3"
+                          >
+                            <p className="text-xs font-medium text-[var(--fg)]">
+                              确认显式重放事件 <code className="lk-mono">{item.original_event_id}</code>
+                            </p>
+                            <Field label="重放原因（可选，将记入审计日志）" help="最多 240 个字符，请勿填写敏感密钥或隐私内容。">
+                              {(props) => (
+                                <TextInput
+                                  {...props}
+                                  maxLength={240}
+                                  placeholder="例如：接收端故障恢复后补发"
+                                  value={replayReason}
+                                  onChange={(e) => setReplayReason(e.target.value)}
+                                />
+                              )}
+                            </Field>
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={replaySubmitting}
+                                onClick={() => {
+                                  setReplayTarget(null);
+                                  setReplayReason("");
+                                  setReplayIdempotencyKey("");
+                                }}
+                              >
+                                取消
+                              </Button>
+                              <Button
+                                type="submit"
+                                size="sm"
+                                variant="primary"
+                                pending={replaySubmitting}
+                                loadingLabel="提交中…"
+                              >
+                                确认重放
+                              </Button>
+                            </div>
+                          </form>
+                        ) : null}
+
+                        {isExpanded && item.attempt_history.length > 0 ? (
+                          <div className="rounded-lg border border-[var(--line)] bg-[var(--surface-subtle)] p-3">
+                            <ul className="divide-y divide-[var(--line)] text-xs">
+                              {item.attempt_history.map((att) => (
+                                <li
+                                  key={att.attempt_id}
+                                  className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                                >
+                                  <div className="min-w-0 space-y-0.5">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="lk-tabular font-medium text-[var(--fg)]">
+                                        第 {att.attempt_no} 次
+                                      </span>
+                                      {att.is_replay ? (
+                                        <StatusBadge tone="neutral" dot={false} label="人工重放" />
+                                      ) : null}
+                                      <span className="lk-tabular text-[var(--muted)]">
+                                        {typeof att.http_status === "number"
+                                          ? `HTTP ${att.http_status}`
+                                          : "无 HTTP 响应"}
+                                      </span>
+                                      {att.error_code ? (
+                                        <span className="text-[var(--muted)]">
+                                          {formatHookErrorCode(att.error_code)}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                    <div className="lk-mono break-all text-[11px] text-[var(--muted)]">
+                                      尝试 ID：{att.attempt_id}
+                                    </div>
+                                    {att.replay_reason ? (
+                                      <div className="text-[11px] text-[var(--muted)]">
+                                        重放原因：{att.replay_reason}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                  <span className="lk-tabular shrink-0 text-[var(--muted)]">
+                                    {formatDateTime(att.attempted_at)}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {deliveriesQuery.hasNextPage ? (
+                <div className="flex justify-center border-t border-[var(--line)] pt-3">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    pending={deliveriesQuery.isFetchingNextPage}
+                    loadingLabel="加载中…"
+                    onClick={() => void deliveriesQuery.fetchNextPage()}
+                  >
+                    加载更多记录
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* 密钥轮换过渡期设置弹层 */}
+      {rotateHookTarget ? (
+        <div
+          className="lk-dialog-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!rotatingHook) setRotateHookTarget(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="hook-rotate-title"
+            className="lk-dialog max-w-md"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 id="hook-rotate-title" className="lk-dialog-title">
+                  轮换 Webhook 签名密钥
+                </h2>
+                <p className="mt-1 break-all text-xs text-[var(--muted)]">
+                  <code className="lk-mono">{rotateHookTarget.url}</code>
+                </p>
+              </div>
+              <button
+                type="button"
+                className="lk-icon-btn shrink-0"
+                disabled={rotatingHook}
+                aria-label="关闭密钥轮换弹窗"
+                onClick={() => setRotateHookTarget(null)}
+              >
+                <X size={20} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <p className="text-sm leading-relaxed text-[var(--muted)]">
+                轮换将生成全新签名密钥（仅展示一次）。选择大于 0 小时的过渡期后，平台会在此期间同时输出新旧双签，便于接收端无停机切换。
+              </p>
+
+              <Field label="双签过渡期" help="选 0 小时将立即切换且旧密钥即刻失效。">
+                {(props) => (
+                  <Select
+                    {...props}
+                    value={String(rotateGraceHours)}
+                    onChange={(e) => setRotateGraceHours(Number(e.target.value))}
+                  >
+                    {HOOK_ROTATE_GRACE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={String(opt.value)}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+
+              <div className="flex justify-end gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={rotatingHook}
+                  onClick={() => setRotateHookTarget(null)}
+                >
+                  取消
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  pending={rotatingHook}
+                  loadingLabel="轮换中…"
+                  onClick={() => void handleConfirmRotateHook()}
+                >
+                  确认轮换
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <ConfirmDialog
+        open={revokePrevTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRevokePrevTarget(null);
+        }}
+        title="确认立即废止旧签名密钥？"
+        targetName={revokePrevTarget?.url}
+        description="废止后将立即退出双签过渡期，平台仅输出当前新密钥签名；仍在使用旧密钥验签的接收实例会验签失败。"
+        tone="danger"
+        reversible={false}
+        confirmLabel="确认废止"
+        onConfirm={async () => {
+          const target = revokePrevTarget;
+          setRevokePrevTarget(null);
+          if (!target) return;
+          await runWithStepUp(async () => {
+            await revokePreviousHookSecret(wid, target.id);
+            await hooksQuery.refetch();
+            setMsg({ tone: "ok", text: "已立即废止旧签名密钥，当前仅输出新签名。" });
+          });
+        }}
+      />
+
       <ConfirmDialog
         open={revokeTarget !== null}
         onOpenChange={(open) => {
@@ -790,7 +1469,7 @@ export function DevelopersPage() {
 
       <StepUpDialog
         open={stepUpOpen}
-        reason="签发/撤销 API 密钥或管理出站通知回调属于高敏感操作，请先确认本人身份。"
+        reason="签发/撤销 API 密钥、管理 Webhook 回调、轮换密钥或显式重放属于高敏感操作，请先确认本人身份。"
         onClose={() => {
           setStepUpOpen(false);
           setPendingAction(null);
@@ -799,7 +1478,7 @@ export function DevelopersPage() {
           setStepUpOpen(false);
           const act = pendingAction;
           setPendingAction(null);
-          if (act) void runWithStepUp(act);
+          if (act) void runWithStepUp(act, Boolean(deliveriesHook && replayTarget));
         }}
       />
     </DashboardShell>

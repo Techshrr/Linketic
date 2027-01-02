@@ -76,6 +76,23 @@ type AuthHandlers interface {
 	HandleRedeemHandoff(w http.ResponseWriter, r *http.Request)
 }
 
+// ConversionHandlers 定义 R01 路由能力查询与 R09 转化事件回传/撤销/列表/汇总接口（可选挂载）。
+type ConversionHandlers interface {
+	HandleRoutingCapabilities(w http.ResponseWriter, r *http.Request)
+	HandleRecordConversion(w http.ResponseWriter, r *http.Request)
+	HandleRevokeConversion(w http.ResponseWriter, r *http.Request)
+	HandleListConversions(w http.ResponseWriter, r *http.Request)
+	HandleConversionSummary(w http.ResponseWriter, r *http.Request)
+}
+
+// WebhookLifecycleHandlers 定义出站 Webhook 投递明细、死信重放与密钥轮换的可选扩展接口。
+type WebhookLifecycleHandlers interface {
+	HandleListHookDeliveries(w http.ResponseWriter, r *http.Request)
+	HandleReplayHookDelivery(w http.ResponseWriter, r *http.Request)
+	HandleRotateHook(w http.ResponseWriter, r *http.Request)
+	HandleRevokePreviousHookSecret(w http.ResponseWriter, r *http.Request)
+}
+
 // AnalyticsHandlers 定义统计查询、全景洞察、异步导出与实时鉴权下载接口。
 type AnalyticsHandlers interface {
 	HandleSummary(w http.ResponseWriter, r *http.Request)
@@ -336,6 +353,7 @@ type RouterDeps struct {
 	Domains             DomainHandlers
 	Files               FileHandlers
 	Resources           ResourceHandlers
+	Conversions         ConversionHandlers
 	Analytics           AnalyticsHandlers
 	Billing             BillingHandlers
 	SESCallback         http.Handler
@@ -618,6 +636,12 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 				authed.Get("/workspaces/{wid}/hooks", deps.Auth.HandleListHooks)
 				authed.Post("/workspaces/{wid}/hooks", deps.Auth.HandleCreateHook)
 				authed.Delete("/workspaces/{wid}/hooks/{id}", deps.Auth.HandleDeleteHook)
+				if wh, ok := deps.Auth.(WebhookLifecycleHandlers); ok {
+					authed.Get("/workspaces/{wid}/hooks/{id}/deliveries", wh.HandleListHookDeliveries)
+					authed.Post("/workspaces/{wid}/hooks/{id}/deliveries/{eventId}/replay", wh.HandleReplayHookDelivery)
+					authed.Post("/workspaces/{wid}/hooks/{id}/rotate", wh.HandleRotateHook)
+					authed.Post("/workspaces/{wid}/hooks/{id}/revoke-previous-secret", wh.HandleRevokePreviousHookSecret)
+				}
 
 				// 统计导出与下载（仅浏览器登录会话 + Admin/Owner，下载实时重校成员权限 AT-052）
 				if deps.Analytics != nil {
@@ -672,6 +696,20 @@ func NewCustomerRouter(deps RouterDeps) http.Handler {
 			if deps.Analytics != nil {
 				api.With(deps.Auth.RequireScope("analytics.read")).Post("/workspaces/{wid}/analytics/summary", deps.Analytics.HandleSummary)
 				api.With(deps.Auth.RequireScope("analytics.read")).Post("/workspaces/{wid}/analytics/insights", deps.Analytics.HandleInsights)
+			}
+			// R01 智能分流能力元信息 + R09 转化归因回传/撤销/列表/汇总（支持显式挂载或从 deps.Resources 自动发现）
+			convHandlers := deps.Conversions
+			if convHandlers == nil && deps.Resources != nil {
+				if ch, ok := deps.Resources.(ConversionHandlers); ok {
+					convHandlers = ch
+				}
+			}
+			if convHandlers != nil {
+				api.With(deps.Auth.RequireSession).Get("/workspaces/{wid}/routing/capabilities", convHandlers.HandleRoutingCapabilities)
+				api.With(deps.Auth.RequireScope("resources.write")).Post("/workspaces/{wid}/conversions", convHandlers.HandleRecordConversion)
+				api.With(deps.Auth.RequireScope("resources.write")).Delete("/workspaces/{wid}/conversions/{id}", convHandlers.HandleRevokeConversion)
+				api.With(deps.Auth.RequireScope("analytics.read")).Get("/workspaces/{wid}/conversions", convHandlers.HandleListConversions)
+				api.With(deps.Auth.RequireScope("analytics.read")).Get("/workspaces/{wid}/conversions/summary", convHandlers.HandleConversionSummary)
 			}
 		})
 	}

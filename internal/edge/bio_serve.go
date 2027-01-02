@@ -73,19 +73,20 @@ func (s *Service) serveBioResource(w http.ResponseWriter, r *http.Request, entry
 		return
 	}
 
-	// 每次实时回源读取线上快照与套餐 hide_brand 权益（AT-045：绝不信任缓存或前端开关；封禁空间拒发 ENG-P0-03）
+	// 每次实时回源读取线上快照、套餐 tier/limits 与扩展主题/去品牌权益（AT-045：绝不信任缓存或前端开关；封禁空间拒发 ENG-P0-03）
 	var (
 		wsID       uuid.UUID
 		payloadRaw []byte
 		limitsRaw  []byte
+		tier       string
 	)
 	err = s.Pool.QueryRow(r.Context(), `
-		SELECT r.workspace_id, r.payload, pv.limits
+		SELECT r.workspace_id, r.payload, pv.limits, pv.tier
 		FROM resources r
 		JOIN workspaces w ON w.id = r.workspace_id
 		JOIN plan_versions pv ON pv.id = w.plan_id
 		WHERE r.id = $1 AND w.state = 'active' AND w.region = $2
-	`, resUUID, s.Config.Region).Scan(&wsID, &payloadRaw, &limitsRaw)
+	`, resUUID, s.Config.Region).Scan(&wsID, &payloadRaw, &limitsRaw, &tier)
 	if err != nil {
 		s.renderServiceUnavailable(w, r)
 		return
@@ -97,17 +98,18 @@ func (s *Service) serveBioResource(w http.ResponseWriter, r *http.Request, entry
 		return
 	}
 
-	// 实时核验空间套餐 hide_brand 权益
+	// 实时核验空间套餐 hide_brand 与扩展主题权益（无权益或未知主题安全回退至 minimal_light）
 	hideBrand := doc.Theme.HidePlatformBranding && hasHideBrandEntitlement(limitsRaw)
+	theme := "minimal_light"
+	presetCandidate := strings.TrimSpace(doc.Theme.PresetID)
+	if isFreeBioPresetID(presetCandidate) {
+		theme = presetCandidate
+	} else if isValidBioPresetID(presetCandidate) && hasPremiumBioThemesEntitlement(r.Context(), s.Pool, wsID, tier, limitsRaw) {
+		theme = presetCandidate
+	}
 
 	// 预解析 file_card 对应的同空间合法共享地址（仍走文件域权限校验）
 	fileURLs := s.resolveBioFileCardURLs(r.Context(), wsID, doc.Blocks)
-
-	// 主题严格收敛到 V1 已发布的两套主题
-	theme := "minimal_light"
-	if doc.Theme.PresetID == "carbon_dark" {
-		theme = "carbon_dark"
-	}
 	layout := "list"
 	switch doc.Theme.Layout {
 	case "grid_2col", "bento":
@@ -116,6 +118,8 @@ func (s *Service) serveBioResource(w http.ResponseWriter, r *http.Request, entry
 	brandColor := "#1649c6"
 	if theme == "carbon_dark" {
 		brandColor = "#60a5fa"
+	} else if allExtendedBioThemeIDs[theme] {
+		brandColor = ""
 	}
 	if hexColorPattern.MatchString(strings.TrimSpace(doc.Theme.BrandColor)) {
 		brandColor = strings.TrimSpace(doc.Theme.BrandColor)
@@ -261,6 +265,10 @@ func renderBioHTMLWithBrand(doc BioDoc, theme, layout, brandColor, btnStyle stri
 }
 
 func renderBioHTMLWithBrandAndFavicon(doc BioDoc, theme, layout, brandColor, btnStyle string, hideBrand, protected bool, fileURLs map[string]string, now time.Time, brand, faviconTag string) string {
+	// T03–T21 扩展主题走独立结构渲染器；T01 minimal_light 与 T02 carbon_dark 保持 100% 回归一致。
+	if allExtendedBioThemeIDs[theme] {
+		return renderExtendedBioHTML(doc, theme, layout, brandColor, btnStyle, hideBrand, protected, fileURLs, now, brand, faviconTag)
+	}
 	displayName := strings.TrimSpace(doc.Profile.DisplayName)
 	if displayName == "" {
 		displayName = "个人主页"

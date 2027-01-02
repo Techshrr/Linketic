@@ -160,6 +160,12 @@ func main() {
 	resSvc.AppOrigin = cfg.AppOrigin
 	resSvc.SetM4Deps(authSvc.Cipher, fileSvc.FetchObjectBytes)
 	resSvc.SetEnableWebhooks(cfg.EnableWebhooks)
+	resSvc.SetEnableSmartRouting(cfg.EnableSmartRouting)
+	convHMACSecret := cfg.SessionSecret
+	if strings.TrimSpace(convHMACSecret) == "" {
+		convHMACSecret = cfg.FieldEncryptionKey
+	}
+	resSvc.SetConversionHMACKey(convHMACSecret)
 	staffSvc, err := staff.NewService(pool, rdb, cfg)
 	if err != nil {
 		logger.Error("初始化举报与员工运营服务失败", slog.String("error", "staff_init_failed"))

@@ -123,8 +123,8 @@ func TestV167HandleCreatePatchOutboxAndPreview(t *testing.T) {
 
 	ownerID, viewerID, wsID, domID := id.NewV7(), id.NewV7(), id.NewV7(), id.NewV7()
 	var planID uuid.UUID
-	if err := pool.QueryRow(ctx, `SELECT id FROM plan_versions ORDER BY revision ASC LIMIT 1`).Scan(&planID); err != nil {
-		t.Fatalf("未找到 plan_versions: %v", err)
+	if err := pool.QueryRow(ctx, `SELECT id FROM plan_versions WHERE COALESCE((limits->>'smart')::boolean, false) = true ORDER BY revision ASC LIMIT 1`).Scan(&planID); err != nil {
+		t.Fatalf("未找到支持 smart 的 plan_versions: %v", err)
 	}
 	sfx := strings.ReplaceAll(wsID.String(), "-", "")[20:]
 
@@ -159,6 +159,7 @@ func TestV167HandleCreatePatchOutboxAndPreview(t *testing.T) {
 
 	svc := NewService(pool, nil, "s.gojet.test", "f.content.test", "test")
 	svc.Region = "global"
+	svc.SetEnableSmartRouting(false)
 
 	withCtx := func(r *http.Request, uid uuid.UUID, resID string) *http.Request {
 		r = r.WithContext(httpapi.WithAuthPrincipal(r.Context(), httpapi.AuthPrincipal{UserID: uid, State: "active"}))
@@ -170,10 +171,20 @@ func TestV167HandleCreatePatchOutboxAndPreview(t *testing.T) {
 		return r.WithContext(context.WithValue(r.Context(), chi.RouteCtxKey, rctx))
 	}
 
+	// 0. R01：禁用 ENABLE_SMART_ROUTING 时创建高级规则必须明确拒绝 403 feature_disabled
+	disabledBody := `{"domain_id":"` + domID.String() + `","resource_type":"url","target_url":"https://example.org/","routing_rules":{"smart_enabled":true,"mobile_deep_links":{"ios":"https://ios.example.org/app"}}}`
+	rec := httptest.NewRecorder()
+	req := withCtx(httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+wsID.String()+"/resources", strings.NewReader(disabledBody)), ownerID, "")
+	svc.HandleCreate(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "feature_disabled") {
+		t.Fatalf("禁用智能分流时应返回 403 feature_disabled，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	svc.SetEnableSmartRouting(true)
+
 	// 1. 拒绝 301
 	badBody := `{"domain_id":"` + domID.String() + `","resource_type":"url","target_url":"https://example.org/","routing_rules":{"http_status":301}}`
-	rec := httptest.NewRecorder()
-	req := withCtx(httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+wsID.String()+"/resources", strings.NewReader(badBody)), ownerID, "")
+	rec = httptest.NewRecorder()
+	req = withCtx(httptest.NewRequest(http.MethodPost, "/api/v1/workspaces/"+wsID.String()+"/resources", strings.NewReader(badBody)), ownerID, "")
 	svc.HandleCreate(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("期望 301 返回 400，实际 %d %s", rec.Code, rec.Body.String())

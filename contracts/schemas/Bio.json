@@ -73,7 +73,20 @@
             "editorial_serif",
             "bento_grid",
             "neo_brutal",
-            "sunset_mesh"
+            "sunset_mesh",
+            "paper_note",
+            "gallery_frame",
+            "business_card",
+            "podcast_show",
+            "product_catalog",
+            "photo_book",
+            "reading_list",
+            "event_schedule",
+            "resume_sheet",
+            "music_album",
+            "works_index",
+            "club_notice",
+            "travel_journal"
           ]
         },
         "layout": {

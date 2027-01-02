@@ -1,5 +1,15 @@
 {
-  "additions": {},
+  "additions": {
+    "N001": "新增 API routingCapabilities: GET /workspaces/{wid}/routing/capabilities（R01 查询工作空间智能分流能力与开关状态）",
+    "N002": "新增 API recordConversion: POST /workspaces/{wid}/conversions（R09 回传转化事件，幂等去重）",
+    "N003": "新增 API revokeConversion: DELETE /workspaces/{wid}/conversions/{id}（R09 撤销转化事件）",
+    "N004": "新增 API listConversions: GET /workspaces/{wid}/conversions（R09 查询转化归因事件列表）",
+    "N005": "新增 API conversionSummary: GET /workspaces/{wid}/conversions/summary（R09 查询转化归因汇总）",
+    "N006": "新增 API listHookDeliveries: GET /workspaces/{wid}/hooks/{id}/deliveries（W02 查询回调投递记录与死信明细）",
+    "N007": "新增 API replayHookDelivery: POST /workspaces/{wid}/hooks/{id}/deliveries/{eventId}/replay（W03 人工显式重放历史投递或死信事件）",
+    "N008": "新增 API rotateHook: POST /workspaces/{wid}/hooks/{id}/rotate（W04 轮换回调签名密钥并可选开启双签过渡期）",
+    "N009": "新增 API revokePreviousHookSecret: POST /workspaces/{wid}/hooks/{id}/revoke-previous-secret（W04 立即废止双签过渡期旧签名密钥）"
+  },
   "records": {
     "Q01": {
       "state": "通过",
@@ -464,6 +474,422 @@
       "result": "31 条 O* + 26 条 D* + Q01 全部映射完整无漏错重，8 项淘汰红线已防护，check.py 退出 0（471 项），.dockerignore 与 build-release.sh 加固通过",
       "reviewer": "b0-verifier",
       "evidence": "evidence/Q01-origins-chapters-audit.md"
+    },
+    "R01": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources、internal/edge（含 5 项 UTM 补跑）、internal/analyticsapi 全部路由与转化测试 + apiRouting.test.ts + 隔离 PG v17/Redis/CH 003 幂等",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；默认不透传与敏感键拦截、free 403 feature_disabled、存量规则回落 legacy_archived_rules、转化幂等去重与低样本合并全部通过；登录 CAPTCHA 未绕过，控制台登录后 4 页点击 E2E 留 Batch 5 Q04/Q07/Q09/Q10 补验，真实 GeoIP/公网回调未联调",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "R02": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources、internal/edge（含 5 项 UTM 补跑）、internal/analyticsapi 全部路由与转化测试 + apiRouting.test.ts + 隔离 PG v17/Redis/CH 003 幂等",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；默认不透传与敏感键拦截、free 403 feature_disabled、存量规则回落 legacy_archived_rules、转化幂等去重与低样本合并全部通过；登录 CAPTCHA 未绕过，控制台登录后 4 页点击 E2E 留 Batch 5 Q04/Q07/Q09/Q10 补验，真实 GeoIP/公网回调未联调",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "R03": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources、internal/edge（含 5 项 UTM 补跑）、internal/analyticsapi 全部路由与转化测试 + apiRouting.test.ts + 隔离 PG v17/Redis/CH 003 幂等",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；默认不透传与敏感键拦截、free 403 feature_disabled、存量规则回落 legacy_archived_rules、转化幂等去重与低样本合并全部通过；登录 CAPTCHA 未绕过，控制台登录后 4 页点击 E2E 留 Batch 5 Q04/Q07/Q09/Q10 补验，真实 GeoIP/公网回调未联调",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "R04": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources、internal/edge（含 5 项 UTM 补跑）、internal/analyticsapi 全部路由与转化测试 + apiRouting.test.ts + 隔离 PG v17/Redis/CH 003 幂等",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；默认不透传与敏感键拦截、free 403 feature_disabled、存量规则回落 legacy_archived_rules、转化幂等去重与低样本合并全部通过；登录 CAPTCHA 未绕过，控制台登录后 4 页点击 E2E 留 Batch 5 Q04/Q07/Q09/Q10 补验，真实 GeoIP/公网回调未联调",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "R05": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources、internal/edge（含 5 项 UTM 补跑）、internal/analyticsapi 全部路由与转化测试 + apiRouting.test.ts + 隔离 PG v17/Redis/CH 003 幂等",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；默认不透传与敏感键拦截、free 403 feature_disabled、存量规则回落 legacy_archived_rules、转化幂等去重与低样本合并全部通过；登录 CAPTCHA 未绕过，控制台登录后 4 页点击 E2E 留 Batch 5 Q04/Q07/Q09/Q10 补验，真实 GeoIP/公网回调未联调",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "R06": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources、internal/edge（含 5 项 UTM 补跑）、internal/analyticsapi 全部路由与转化测试 + apiRouting.test.ts + 隔离 PG v17/Redis/CH 003 幂等",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；默认不透传与敏感键拦截、free 403 feature_disabled、存量规则回落 legacy_archived_rules、转化幂等去重与低样本合并全部通过；登录 CAPTCHA 未绕过，控制台登录后 4 页点击 E2E 留 Batch 5 Q04/Q07/Q09/Q10 补验，真实 GeoIP/公网回调未联调",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "R07": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources、internal/edge（含 5 项 UTM 补跑）、internal/analyticsapi 全部路由与转化测试 + apiRouting.test.ts + 隔离 PG v17/Redis/CH 003 幂等",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；默认不透传与敏感键拦截、free 403 feature_disabled、存量规则回落 legacy_archived_rules、转化幂等去重与低样本合并全部通过；登录 CAPTCHA 未绕过，控制台登录后 4 页点击 E2E 留 Batch 5 Q04/Q07/Q09/Q10 补验，真实 GeoIP/公网回调未联调",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "R08": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources、internal/edge（含 5 项 UTM 补跑）、internal/analyticsapi 全部路由与转化测试 + apiRouting.test.ts + 隔离 PG v17/Redis/CH 003 幂等",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；默认不透传与敏感键拦截、free 403 feature_disabled、存量规则回落 legacy_archived_rules、转化幂等去重与低样本合并全部通过；登录 CAPTCHA 未绕过，控制台登录后 4 页点击 E2E 留 Batch 5 Q04/Q07/Q09/Q10 补验，真实 GeoIP/公网回调未联调",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "R09": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources、internal/edge（含 5 项 UTM 补跑）、internal/analyticsapi 全部路由与转化测试 + apiRouting.test.ts + 隔离 PG v17/Redis/CH 003 幂等",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；默认不透传与敏感键拦截、free 403 feature_disabled、存量规则回落 legacy_archived_rules、转化幂等去重与低样本合并全部通过；登录 CAPTCHA 未绕过，控制台登录后 4 页点击 E2E 留 Batch 5 Q04/Q07/Q09/Q10 补验，真实 GeoIP/公网回调未联调",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "B01": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "B02": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "B03": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "B04": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "B05": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "B06": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "B07": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "B08": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "B09": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T01": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T02": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T03": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T04": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T05": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T06": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T07": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T08": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T09": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T10": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T11": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T12": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T13": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T14": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T15": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T16": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T17": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T18": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T19": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T20": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "T21": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/resources 与 internal/edge 21 套主题/门禁/SSR 安全测试 + bioThemes.test.ts + tests/e2e/full-b-bio-21-themes.mjs Playwright（1440x900/390x844/reducedMotion）",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；Playwright 21/21 PASS（零溢出、焦点 2px/solid、零外链/零动效/零控制台错），free 拒扩展主题、lite/权益放行与过期回收、21 套往返切换零丢块；控制台 Bio 登录后点击 E2E 留 Batch 5 补验",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "W01": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/webhooks（10 项）、internal/auth Webhook 生命周期（5 项）、examples/webhook-receiver/go（2 项）+ node verify.test.mjs（4 项）+ webhookPro.test.ts",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；7 类业务事件真实投递、死信不复活、人工显式重放幂等双击/step-up/保留期/取消订阅拦截、双签轮换过渡与提前废止、零密钥泄漏全部通过（本地 TLS 模拟器，未联调真实公网回调；控制台 DevelopersPage 登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "W02": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/webhooks（10 项）、internal/auth Webhook 生命周期（5 项）、examples/webhook-receiver/go（2 项）+ node verify.test.mjs（4 项）+ webhookPro.test.ts",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；7 类业务事件真实投递、死信不复活、人工显式重放幂等双击/step-up/保留期/取消订阅拦截、双签轮换过渡与提前废止、零密钥泄漏全部通过（本地 TLS 模拟器，未联调真实公网回调；控制台 DevelopersPage 登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "W03": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/webhooks（10 项）、internal/auth Webhook 生命周期（5 项）、examples/webhook-receiver/go（2 项）+ node verify.test.mjs（4 项）+ webhookPro.test.ts",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；7 类业务事件真实投递、死信不复活、人工显式重放幂等双击/step-up/保留期/取消订阅拦截、双签轮换过渡与提前废止、零密钥泄漏全部通过（本地 TLS 模拟器，未联调真实公网回调；控制台 DevelopersPage 登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "W04": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "Linux golang:1.24-alpine -race 复跑 internal/webhooks（10 项）、internal/auth Webhook 生命周期（5 项）、examples/webhook-receiver/go（2 项）+ node verify.test.mjs（4 项）+ webhookPro.test.ts",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；7 类业务事件真实投递、死信不复活、人工显式重放幂等双击/step-up/保留期/取消订阅拦截、双签轮换过渡与提前废止、零密钥泄漏全部通过（本地 TLS 模拟器，未联调真实公网回调；控制台 DevelopersPage 登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "N001": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "qa/validate.py（264 ops）、route_parity_check.mjs（264/264）及对应真实 HTTP handler + 隔离 PG v17/Redis/CH -race 集成测试",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；路由能力与转化归因接口契约/权限/幂等全部通过（控制台登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "N002": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "qa/validate.py（264 ops）、route_parity_check.mjs（264/264）及对应真实 HTTP handler + 隔离 PG v17/Redis/CH -race 集成测试",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；路由能力与转化归因接口契约/权限/幂等全部通过（控制台登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "N003": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "qa/validate.py（264 ops）、route_parity_check.mjs（264/264）及对应真实 HTTP handler + 隔离 PG v17/Redis/CH -race 集成测试",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；路由能力与转化归因接口契约/权限/幂等全部通过（控制台登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "N004": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "qa/validate.py（264 ops）、route_parity_check.mjs（264/264）及对应真实 HTTP handler + 隔离 PG v17/Redis/CH -race 集成测试",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；路由能力与转化归因接口契约/权限/幂等全部通过（控制台登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "N005": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "qa/validate.py（264 ops）、route_parity_check.mjs（264/264）及对应真实 HTTP handler + 隔离 PG v17/Redis/CH -race 集成测试",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；路由能力与转化归因接口契约/权限/幂等全部通过（控制台登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "N006": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "qa/validate.py（264 ops）、route_parity_check.mjs（264/264）及对应真实 HTTP handler + 隔离 PG v17/Redis/CH -race 集成测试",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；投递明细/重放/轮换双签/提前废止接口契约/权限/幂等全部通过（本地 TLS 模拟器，控制台登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "N007": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "qa/validate.py（264 ops）、route_parity_check.mjs（264/264）及对应真实 HTTP handler + 隔离 PG v17/Redis/CH -race 集成测试",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；投递明细/重放/轮换双签/提前废止接口契约/权限/幂等全部通过（本地 TLS 模拟器，控制台登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "N008": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "qa/validate.py（264 ops）、route_parity_check.mjs（264/264）及对应真实 HTTP handler + 隔离 PG v17/Redis/CH -race 集成测试",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；投递明细/重放/轮换双签/提前废止接口契约/权限/幂等全部通过（本地 TLS 模拟器，控制台登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
+    },
+    "N009": {
+      "state": "通过",
+      "sha": "96b55b26de3ffcfb580b811f9dd5eb16fa14e815",
+      "test": "qa/validate.py（264 ops）、route_parity_check.mjs（264/264）及对应真实 HTTP handler + 隔离 PG v17/Redis/CH -race 集成测试",
+      "result": "0 FAIL / 0 SKIP / 0 DATA RACE；投递明细/重放/轮换双签/提前废止接口契约/权限/幂等全部通过（本地 TLS 模拟器，控制台登录后点击 E2E 留 Batch 5 补验）",
+      "reviewer": "b1-verifier",
+      "evidence": "evidence/B1-R-B-W-verified.md"
     }
   }
 }

@@ -34,21 +34,6 @@ var (
 	hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 	videoIDRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{3,64}$`)
 
-	// V1 允许发布的主题（其余 6 套 V1.1 主题返回 403 feature_disabled）
-	v1BioPresets = map[string]bool{
-		"minimal_light": true,
-		"carbon_dark":   true,
-	}
-	allBioPresets = map[string]bool{
-		"minimal_light":   true,
-		"carbon_dark":     true,
-		"emerald_glow":    true,
-		"glass_frost":     true,
-		"editorial_serif": true,
-		"bento_grid":      true,
-		"neo_brutal":      true,
-		"sunset_mesh":     true,
-	}
 	allowedLayouts      = map[string]bool{"list": true, "grid_2col": true, "bento": true}
 	allowedButtonStyles = map[string]bool{"pill": true, "rounded": true, "sharp": true, "outline": true, "shadow": true}
 
@@ -106,11 +91,24 @@ type BioBlock struct {
 	GridSpan *int            `json:"grid_span,omitempty"`
 }
 
-// ValidateBioDocument 严格校验 Bio JSON（含 additionalProperties: false、6 种块、协议、HTTPS 主机、V1 主题与去品牌权益）。
-// 可选参数 draftMode 为 true 时（仅保存草稿）允许未填完的空占位块，但已填内容仍强制通过 XSS/HTTPS/域名校验。
-// 返回 (statusCode, code, message, error)。若返回 statusCode==403，表示套餐/版本功能门禁拒绝。
+// ValidateBioDocument 严格校验 Bio JSON（含 additionalProperties: false、6 种块、协议、HTTPS 主机、基础主题与去品牌权益）。
+// 兼容既有签名：默认仅放行免费基础主题；需按工作空间权益放行 19 套扩展主题时请使用 ValidateBioDocumentWithOptions。
 func ValidateBioDocument(raw json.RawMessage, hideBrandAllowed bool, blockedHosts []string, draftMode ...bool) (BioDocument, int, string, string) {
 	isDraft := len(draftMode) > 0 && draftMode[0]
+	return ValidateBioDocumentWithOptions(raw, BioValidationOptions{
+		HideBrandAllowed:     hideBrandAllowed,
+		PremiumThemesAllowed: false,
+		BlockedHosts:         blockedHosts,
+		DraftMode:            isDraft,
+	})
+}
+
+// ValidateBioDocumentWithOptions 严格校验 Bio JSON，支持按套餐/权益动态控制 19 套扩展主题门禁。
+// 返回 (statusCode, code, message, error)。若返回 statusCode==403，表示套餐/权益门禁拒绝。
+func ValidateBioDocumentWithOptions(raw json.RawMessage, opts BioValidationOptions) (BioDocument, int, string, string) {
+	isDraft := opts.DraftMode
+	hideBrandAllowed := opts.HideBrandAllowed
+	blockedHosts := opts.BlockedHosts
 	var doc BioDocument
 	if err := jsonx.DecodeStrictBytes(raw, &doc); err != nil {
 		return doc, http.StatusUnprocessableEntity, "validation_error", "个人主页结构无效或包含未允许字段：" + err.Error()
@@ -131,12 +129,13 @@ func ValidateBioDocument(raw json.RawMessage, hideBrandAllowed bool, blockedHost
 		}
 	}
 
-	// 主题校验（AT-045）
-	if !allBioPresets[doc.Theme.PresetID] {
+	// 主题校验（T01–T21：2 套基础经典免费，19 套扩展主题按套餐或权益门禁校验）
+	themeSpec, themeExists := LookupBioTheme(doc.Theme.PresetID)
+	if !themeExists {
 		return doc, http.StatusUnprocessableEntity, "validation_error", "不支持的个人主页主题预设。"
 	}
-	if !v1BioPresets[doc.Theme.PresetID] {
-		return doc, http.StatusForbidden, "feature_disabled", "该主题将于 V1.1 开放，当前版本仅支持「简明白」与「深色碳黑」主题。"
+	if !themeSpec.Free && !opts.PremiumThemesAllowed {
+		return doc, http.StatusForbidden, "feature_disabled", "该主题为扩展主题，当前空间仅可使用「简明白」与「深色碳黑」。请升级至 Lite 及以上套餐或开通主题权益后使用。"
 	}
 	if !allowedLayouts[doc.Theme.Layout] {
 		return doc, http.StatusUnprocessableEntity, "validation_error", "布局仅支持 list、grid_2col 或 bento。"
@@ -394,7 +393,12 @@ func (s *Service) handleCreateBio(w http.ResponseWriter, r *http.Request, rawBod
 	}
 
 	hideBrandAllowed := s.checkHideBrandEntitlement(r, wid)
-	bioDoc, errStatus, errCode, errMsg := ValidateBioDocument(input.ContentPayload, hideBrandAllowed, s.BlockedHosts)
+	premiumThemesAllowed := s.checkBioThemesEntitlement(r, wid)
+	bioDoc, errStatus, errCode, errMsg := ValidateBioDocumentWithOptions(input.ContentPayload, BioValidationOptions{
+		HideBrandAllowed:     hideBrandAllowed,
+		PremiumThemesAllowed: premiumThemesAllowed,
+		BlockedHosts:         s.BlockedHosts,
+	})
 	if errStatus != 0 {
 		httpx.WriteProblem(w, r, errStatus, errCode, "个人主页校验未通过", errMsg, nil)
 		return
@@ -747,7 +751,13 @@ func (s *Service) HandleSaveBioDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hideBrandAllowed := s.checkHideBrandEntitlement(r, wid)
-	bioDoc, errStatus, errCode, errMsg := ValidateBioDocument(limitedBody, hideBrandAllowed, s.BlockedHosts, true)
+	premiumThemesAllowed := s.checkBioThemesEntitlement(r, wid)
+	bioDoc, errStatus, errCode, errMsg := ValidateBioDocumentWithOptions(limitedBody, BioValidationOptions{
+		HideBrandAllowed:     hideBrandAllowed,
+		PremiumThemesAllowed: premiumThemesAllowed,
+		BlockedHosts:         s.BlockedHosts,
+		DraftMode:            true,
+	})
 	if errStatus != 0 {
 		httpx.WriteProblem(w, r, errStatus, errCode, "草稿校验未通过", errMsg, nil)
 		return
@@ -896,7 +906,12 @@ func (s *Service) HandlePublishBio(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	hideBrandAllowed := s.checkHideBrandEntitlement(r, wid)
-	bioDoc, errStatus, errCode, errMsg := ValidateBioDocument(draftBytes, hideBrandAllowed, s.BlockedHosts)
+	premiumThemesAllowed := s.checkBioThemesEntitlement(r, wid)
+	bioDoc, errStatus, errCode, errMsg := ValidateBioDocumentWithOptions(draftBytes, BioValidationOptions{
+		HideBrandAllowed:     hideBrandAllowed,
+		PremiumThemesAllowed: premiumThemesAllowed,
+		BlockedHosts:         s.BlockedHosts,
+	})
 	if errStatus != 0 {
 		httpx.WriteProblem(w, r, errStatus, errCode, "发布校验未通过", errMsg, nil)
 		return

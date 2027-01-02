@@ -5598,6 +5598,477 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/hooks/{id}/deliveries:
+    get:
+      operationId: listHookDeliveries
+      tags:
+      - hooks
+      summary: 查询回调投递记录与死信明细
+      security:
+      - SessionCookie: []
+      x-permission: owner
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - all
+          - delivered
+          - retrying
+          - failed
+          - dead_letter
+          - suppressed
+          default: all
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HookDeliveryPage'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/hooks/{id}/deliveries/{eventId}/replay:
+    post:
+      operationId: replayHookDelivery
+      tags:
+      - hooks
+      summary: 人工显式重放历史投递或死信事件
+      security:
+      - SessionCookie: []
+      x-permission: owner+stepup
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: eventId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 8
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplayHookDeliveryInput'
+      responses:
+        '202':
+          description: 已入队等待重放
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplayHookDeliveryResult'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/hooks/{id}/rotate:
+    post:
+      operationId: rotateHook
+      tags:
+      - hooks
+      summary: 轮换回调签名密钥并可选开启双签过渡期
+      security:
+      - SessionCookie: []
+      x-permission: owner+stepup
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RotateHookInput'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RotateHookResult'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/hooks/{id}/revoke-previous-secret:
+    post:
+      operationId: revokePreviousHookSecret
+      tags:
+      - hooks
+      summary: 立即废止处于双签过渡期的旧签名密钥
+      security:
+      - SessionCookie: []
+      x-permission: owner+stepup
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RevokePreviousHookSecretResult'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/routing/capabilities:
+    get:
+      operationId: routingCapabilities
+      tags:
+      - resources
+      summary: 查询工作空间智能分流能力与开关状态
+      security:
+      - SessionCookie: []
+      x-permission: viewer
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutingCapabilities'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/conversions:
+    get:
+      operationId: listConversions
+      tags:
+      - analytics
+      summary: 查询转化归因事件列表
+      security:
+      - SessionCookie: []
+      - ApiKey: []
+      x-permission: scope:analytics.read
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: resource_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 50
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversionPage'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    post:
+      operationId: recordConversion
+      tags:
+      - analytics
+      summary: 回传转化事件（幂等去重）
+      security:
+      - SessionCookie: []
+      - ApiKey: []
+      x-permission: scope:resources.write
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecordConversionInput'
+      responses:
+        '200':
+          description: 幂等重复，返回已记录事件
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordConversionResult'
+        '201':
+          description: 首次记录成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecordConversionResult'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/conversions/{id}:
+    delete:
+      operationId: revokeConversion
+      tags:
+      - analytics
+      summary: 撤销转化事件
+      security:
+      - SessionCookie: []
+      - ApiKey: []
+      x-permission: scope:resources.write
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+      - name: X-CSRF-Token
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 256
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ok'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /workspaces/{wid}/conversions/summary:
+    get:
+      operationId: conversionSummary
+      tags:
+      - analytics
+      summary: 查询转化归因汇总
+      security:
+      - SessionCookie: []
+      - ApiKey: []
+      x-permission: scope:analytics.read
+      x-phase: V1
+      parameters:
+      - name: wid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: resource_id
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: event_name
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversionSummary'
+        default:
+          description: 请求失败
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /workspaces/{wid}/billing:
     get:
       operationId: bill
@@ -10034,8 +10505,8 @@ components:
           items:
             type: string
             minLength: 1
-            maxLength: 64
-          maxItems: 100
+            maxLength: 32
+          maxItems: 50
         url:
           type: string
           format: uri
@@ -10134,7 +10605,7 @@ components:
             type: string
             minLength: 1
             maxLength: 48
-          maxItems: 100
+          maxItems: 20
         mobile_deep_links:
           $ref: '#/components/schemas/Devices'
         geo_targets:
@@ -10144,6 +10615,15 @@ components:
           maxItems: 50
         ab_testing:
           $ref: '#/components/schemas/AB'
+        smart_enabled:
+          type: boolean
+        rule_version:
+          type: integer
+          minimum: 0
+        attribution_window_days:
+          type: integer
+          minimum: 1
+          maximum: 365
       additionalProperties: false
     Profile:
       type: object
@@ -10178,6 +10658,19 @@ components:
           - bento_grid
           - neo_brutal
           - sunset_mesh
+          - paper_note
+          - gallery_frame
+          - business_card
+          - podcast_show
+          - product_catalog
+          - photo_book
+          - reading_list
+          - event_schedule
+          - resume_sheet
+          - music_album
+          - works_index
+          - club_notice
+          - travel_journal
         layout:
           type: string
           enum:
@@ -11114,12 +11607,35 @@ components:
       properties:
         outcome:
           type: string
+        kind:
+          type: string
+          enum:
+          - device
+          - geo
+          - ab
+          - default
         url:
           type: string
           format: uri
           pattern: ^https?://[^\s]+$
           maxLength: 4096
+        target_url:
+          type: string
+          format: uri
+          pattern: ^https?://[^\s]+$
+          maxLength: 4096
         rule:
+          type: string
+        geo_index:
+          type: integer
+        variant:
+          type: string
+        rule_version:
+          type: integer
+          minimum: 0
+        smart_active:
+          type: boolean
+        reason:
           type: string
       additionalProperties: false
       required:
@@ -11720,6 +12236,8 @@ components:
           - referer
           - utm_source
           - ab_variant
+          - route_kind
+          - route_branch
           - resource
         interval:
           type: string
@@ -11787,6 +12305,8 @@ components:
           anyOf:
           - type: string
           - type: 'null'
+        low_sample_merged:
+          type: boolean
       additionalProperties: false
       required:
       - buckets
@@ -11953,6 +12473,9 @@ components:
           format: uuid
         secret:
           type: string
+        key_version:
+          type: integer
+          minimum: 1
       additionalProperties: false
       required:
       - id
@@ -11971,6 +12494,7 @@ components:
           - delivered
           - retrying
           - failed
+          - dead_letter
           - suppressed
         http_status:
           anyOf:
@@ -11979,6 +12503,14 @@ components:
         attempts:
           type: integer
           minimum: 0
+        last_error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+        suppressed_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
         next_at:
           anyOf:
           - type: string
@@ -12019,6 +12551,21 @@ components:
             type: string
           maxItems: 100
         active:
+          type: boolean
+        key_version:
+          type: integer
+          minimum: 1
+        rotated_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        prev_secret_expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        has_previous_secret:
           type: boolean
         last_delivery:
           anyOf:
@@ -13230,12 +13777,26 @@ components:
           type: string
           minLength: 1
           maxLength: 2
+        region:
+          type: string
+          minLength: 1
+          maxLength: 32
         device:
           type: string
           enum:
           - ios
           - android
           - desktop
+        bucket:
+          type: integer
+          minimum: 0
+          maximum: 99
+        query:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
       additionalProperties: false
     PublishBioInput:
       type: object
@@ -14496,3 +15057,462 @@ components:
           type: string
       required:
       - hostname
+    RoutingCapabilities:
+      type: object
+      additionalProperties: false
+      properties:
+        smart_routing_enabled:
+          type: boolean
+        env_enabled:
+          type: boolean
+        platform_enabled:
+          type: boolean
+        plan_allows_smart:
+          type: boolean
+        default_attribution_window_days:
+          type: integer
+          minimum: 1
+          maximum: 365
+        max_passthrough_keys:
+          type: integer
+          minimum: 0
+        reason:
+          type: string
+      required:
+      - smart_routing_enabled
+      - env_enabled
+      - platform_enabled
+      - plan_allows_smart
+      - default_attribution_window_days
+      - max_passthrough_keys
+      - reason
+    RecordConversionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        click_id:
+          type: string
+          format: uuid
+        attribution_token:
+          type: string
+          minLength: 1
+          maxLength: 256
+        resource_id:
+          type: string
+          format: uuid
+        external_event_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        event_name:
+          type: string
+          pattern: ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$
+        value_minor:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          pattern: ^[A-Z]{3}$
+        occurred_at:
+          type: string
+          format: date-time
+        metadata:
+          type: object
+          additionalProperties: true
+      required:
+      - external_event_id
+      - event_name
+    ConversionEvent:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        resource_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        click_id:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+        external_event_id:
+          type: string
+        event_name:
+          type: string
+        value_minor:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+        route_kind:
+          type: string
+        variant:
+          type: string
+        rule_version:
+          type: integer
+          minimum: 0
+        metadata:
+          type: object
+          additionalProperties: true
+        occurred_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - workspace_id
+      - external_event_id
+      - event_name
+      - value_minor
+      - currency
+      - route_kind
+      - variant
+      - rule_version
+      - occurred_at
+      - created_at
+    RecordConversionResult:
+      type: object
+      additionalProperties: false
+      properties:
+        deduplicated:
+          type: boolean
+        event:
+          $ref: '#/components/schemas/ConversionEvent'
+      required:
+      - deduplicated
+      - event
+    ConversionPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConversionEvent'
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+      required:
+      - items
+      - next_cursor
+    ConversionCurrencyTotal:
+      type: object
+      additionalProperties: false
+      properties:
+        currency:
+          type: string
+        value_minor:
+          type: integer
+          minimum: 0
+        count:
+          type: integer
+          minimum: 0
+      required:
+      - currency
+      - value_minor
+      - count
+    ConversionEventGroup:
+      type: object
+      additionalProperties: false
+      properties:
+        event_name:
+          type: string
+        count:
+          type: integer
+          minimum: 0
+      required:
+      - event_name
+      - count
+    ConversionRouteGroup:
+      type: object
+      additionalProperties: false
+      properties:
+        route_kind:
+          type: string
+        variant:
+          type: string
+        label:
+          type: string
+        count:
+          type: integer
+          minimum: 0
+      required:
+      - route_kind
+      - variant
+      - label
+      - count
+    ConversionSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        has_data:
+          type: boolean
+        total_count:
+          type: integer
+          minimum: 0
+        unique_clicks:
+          type: integer
+          minimum: 0
+        low_sample_merged:
+          type: boolean
+        by_currency:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConversionCurrencyTotal'
+        by_event:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConversionEventGroup'
+        by_route:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConversionRouteGroup'
+      required:
+      - has_data
+      - total_count
+      - unique_clicks
+      - low_sample_merged
+      - by_currency
+      - by_event
+      - by_route
+    HookDeliveryAttempt:
+      type: object
+      additionalProperties: false
+      properties:
+        attempt_id:
+          type: string
+          format: uuid
+        attempt_no:
+          type: integer
+          minimum: 1
+        http_status:
+          anyOf:
+          - type: integer
+          - type: 'null'
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+        is_replay:
+          type: boolean
+        replayed_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+        replay_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+        attempted_at:
+          type: string
+          format: date-time
+      required:
+      - attempt_id
+      - attempt_no
+      - http_status
+      - error_code
+      - is_replay
+      - replayed_by
+      - replay_reason
+      - attempted_at
+    HookDeliveryDetail:
+      type: object
+      additionalProperties: false
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        original_event_id:
+          type: string
+          format: uuid
+        event:
+          type: string
+        status:
+          type: string
+          enum:
+          - delivered
+          - retrying
+          - failed
+          - dead_letter
+          - suppressed
+        http_status:
+          anyOf:
+          - type: integer
+          - type: 'null'
+        attempts:
+          type: integer
+          minimum: 0
+        last_error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+        last_attempt_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+        suppressed_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+        replayed_from_event_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+        is_replay:
+          type: boolean
+        next_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        finished_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        dead_letter_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+        can_replay:
+          type: boolean
+        replay_blocked_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+        attempt_history:
+          type: array
+          items:
+            $ref: '#/components/schemas/HookDeliveryAttempt'
+      required:
+      - event_id
+      - original_event_id
+      - event
+      - status
+      - http_status
+      - attempts
+      - last_error_code
+      - last_attempt_id
+      - suppressed_reason
+      - replayed_from_event_id
+      - is_replay
+      - next_at
+      - finished_at
+      - dead_letter_at
+      - created_at
+      - can_replay
+      - replay_blocked_reason
+      - attempt_history
+    HookDeliveryPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HookDeliveryDetail'
+        next_cursor:
+          anyOf:
+          - type: string
+          - type: 'null'
+        delivery_enabled:
+          type: boolean
+        endpoint_active:
+          type: boolean
+        retention_days:
+          type: integer
+          minimum: 1
+      required:
+      - items
+      - next_cursor
+      - delivery_enabled
+      - endpoint_active
+      - retention_days
+    ReplayHookDeliveryInput:
+      type: object
+      additionalProperties: false
+      properties:
+        reason:
+          type: string
+          maxLength: 240
+    ReplayHookDeliveryResult:
+      type: object
+      additionalProperties: false
+      properties:
+        event_id:
+          type: string
+          format: uuid
+        replay_event_id:
+          type: string
+          format: uuid
+        attempt_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - queued
+      required:
+      - event_id
+      - replay_event_id
+      - attempt_id
+      - status
+    RotateHookInput:
+      type: object
+      additionalProperties: false
+      properties:
+        grace_hours:
+          type: integer
+          minimum: 0
+          maximum: 168
+    RotateHookResult:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        secret:
+          type: string
+        key_version:
+          type: integer
+          minimum: 1
+        rotated_at:
+          type: string
+          format: date-time
+        prev_secret_expires_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+      required:
+      - id
+      - secret
+      - key_version
+      - rotated_at
+      - prev_secret_expires_at
+    RevokePreviousHookSecretResult:
+      type: object
+      additionalProperties: false
+      properties:
+        ok:
+          type: boolean
+        revoked:
+          type: boolean
+      required:
+      - ok
+      - revoked

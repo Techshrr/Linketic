@@ -45,7 +45,10 @@ type receivedHook struct {
 	Path       string
 	Event      string
 	DeliveryID string
+	AttemptID  string
 	Timestamp  string
+	SigVersion string
+	KeyVersion string
 	Signature  string
 	Body       []byte
 	Envelope   webhooks.Envelope
@@ -77,7 +80,10 @@ func newMockReceiver(t *testing.T, handler func(path string, attempt int, r *htt
 			Path:       r.URL.Path,
 			Event:      r.Header.Get("X-Linketic-Event"),
 			DeliveryID: r.Header.Get("X-Linketic-Delivery"),
+			AttemptID:  r.Header.Get("X-Linketic-Attempt"),
 			Timestamp:  r.Header.Get("X-Linketic-Timestamp"),
+			SigVersion: r.Header.Get("X-Linketic-Signature-Version"),
+			KeyVersion: r.Header.Get("X-Linketic-Key-Version"),
 			Signature:  r.Header.Get("X-Linketic-Signature"),
 			Body:       body,
 			Envelope:   env,
@@ -238,6 +244,7 @@ func (e *testEnv) newWorkspace(t *testing.T, label string) testWorkspace {
 
 	t.Cleanup(func() {
 		bg := context.Background()
+		_, _ = e.pool.Exec(bg, `DELETE FROM webhook_delivery_attempts WHERE endpoint_id IN (SELECT id FROM webhook_endpoints WHERE workspace_id = $1) OR event_id IN (SELECT id FROM outbox WHERE workspace_id = $1)`, wsID)
 		_, _ = e.pool.Exec(bg, `DELETE FROM deliveries WHERE endpoint_id IN (SELECT id FROM webhook_endpoints WHERE workspace_id = $1)`, wsID)
 		_, _ = e.pool.Exec(bg, `DELETE FROM deliveries WHERE event_id IN (SELECT id FROM outbox WHERE workspace_id = $1)`, wsID)
 		_, _ = e.pool.Exec(bg, `DELETE FROM outbox WHERE workspace_id = $1`, wsID)

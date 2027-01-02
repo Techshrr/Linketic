@@ -268,6 +268,7 @@ func main() {
 	go runOutboxLoop(ctx, pool, mailWorker, modWorker, batchWorker, domainWorker, fileWorker, csvWorker, bioWorker, billingReconciler, exportWorker, logger)
 	// 启动独立 Webhook 投递消费循环（每端点独立重试与退避，绝不阻塞邮件/审核等核心任务）
 	go runWebhookDispatchLoop(ctx, pool, webhookDispatcher, logger)
+	go runWebhookPrevSecretCleanupLoop(ctx, pool, logger)
 	go runExpiredUploadCleanupLoop(ctx, fileWorker, logger)
 	go runBillingReconcileLoop(ctx, billingReconciler, logger)
 	go runDomainCertCheckLoop(ctx, domainCertChecker, logger)
@@ -495,6 +496,31 @@ func runWebhookDispatchLoop(ctx context.Context, pool *pgxpool.Pool, dispatcher 
 						slog.String("error", truncateErr(handleErr.Error())),
 					)
 				}
+			}
+		}
+	}
+}
+
+func runWebhookPrevSecretCleanupLoop(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) {
+	if n, err := webhooks.CleanupExpiredPreviousSecrets(ctx, pool, time.Now().UTC()); err != nil {
+		logger.Warn("启动清理过期 Webhook 旧密钥密文失败", slog.String("error", err.Error()))
+	} else if n > 0 {
+		logger.Info("启动已清理过期 Webhook 旧密钥密文", slog.Int64("count", n))
+	}
+
+	ticker := time.NewTicker(1 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if n, err := webhooks.CleanupExpiredPreviousSecrets(ctx, pool, time.Now().UTC()); err != nil {
+				if ctx.Err() == nil {
+					logger.Warn("定时清理过期 Webhook 旧密钥密文失败", slog.String("error", err.Error()))
+				}
+			} else if n > 0 {
+				logger.Info("定时已清理过期 Webhook 旧密钥密文", slog.Int64("count", n))
 			}
 		}
 	}

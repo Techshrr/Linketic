@@ -1,5 +1,25 @@
 # 实施进度
 
+## 2027-01-03 · Batch 1：高级路由与转化归因（R01–R09）、Bio 21 套独立主题（B01–B09/T01–T21）、Webhook 生命周期（W01–W04）及新增 9 项 API（N001–N009）
+
+基于 `main`（`65afc68dd3bebc0f7b786b4b88a153381d19eec8`），在分支 `feat/full-b1-r-b-w` 完成三路合并（`5744468` R → `cf916bf` B → `96b55b2` W）、共享契约生成、`ExpectedSchema = 17`（`Version` 保持 `"1.6.7"`，本批不打 `v1.7.0` Tag）与独立验证复核（`b1-verifier`，受测提交 `96b55b26de3ffcfb580b811f9dd5eb16fa14e815`，`VERDICT: GO`）。
+
+- **变更与契约**：
+  - 路由与接线：解决 `internal/httpapi/routers.go` 冲突（保留 `ConversionHandlers` 与 `WebhookLifecycleHandlers`）；在 `cmd/core-api/main.go` 显式接入 `resSvc.SetEnableSmartRouting(cfg.EnableSmartRouting)` 与 `resSvc.SetConversionHMACKey(...)`（与 `edge-router` 密钥派生一致）。
+  - 数据库：`db/postgres/016_smart_routing_and_conversions.sql`、`db/postgres/017_webhook_replay_and_rotation.sql`、`db/clickhouse/003_analytics_routing_dimensions.sql`（历史迁移 `001–015` / CH `001–002` 与 `go.mod`/`go.sum`/`pnpm-lock.yaml` 零修改）。
+  - 契约与客户端：合入 `docs/api-delta-{r,b,w}.md` 至 `contracts/openapi.yaml`、`contracts/operations.csv`（`255 → 264` 操作）、6 份独立 Schema（`Bio`/`CreateResource`/`Detail`/`PatchResource`/`Routing`/`StatsQuery`）并重新生成 `packages/api-client/src/schema.d.ts`；精简 `apps/dashboard/src/lib/{apiM5,apiM6}.ts` 临时断言；新增 9 项 API 登记于 `qa/scope/progress.json` `additions`（`N001–N009`）。
+  - CI 与回归：`.github/workflows/ci.yml` `frontend` 作业接入 `examples/webhook-receiver/node/verify.test.mjs`；修复 `internal/edge/utm_test.go` `TestMaliciousFallbackURLBlockedByModeration` 用例 4 在默认 `ENABLE_SMART_ROUTING=false` 下未切 `smart` 套餐/未启开关的回归。
+  - 证据与范围：`qa/scope/evidence/B1-R-B-W-verified.md` 归档独立验证报告（`R01–R09`、`B01–B09`、`T01–T21`、`W01–W04`、`N001–N009` 共 52 项置 `通过`，连同既有 `Q01`/`O*`/`D*` 58 项共 **110 通过 / 370 未结 / 480 总计**）。
+- **命令与结果（均 EXIT=0）**：
+  - 契约/安全/范围：`qa/validate.py`（264 ops, 19 schemas, 30 cases, 49 Chinese messages）、`route_parity_check.mjs`（264/264 PASS）、`m0_static_audit.mjs`（0 findings）、`qa/scope/check.py`（480 项，110 通过，370 未结）。
+  - 数据库与构建：隔离 `linketic_test` 迁至 `v17`、`linketic_b1_fresh` 空库 `001–017` + `qa/db-smoke.sql` PASS、`linketic_b1_test` 双轮 `cmd/seed` 幂等 PASS（均已 DROP）、CH `003` 双轮幂等 PASS；`gofmt`/`go vet`/`go build` 全绿；`pnpm -r --if-present lint && typecheck && build` 5/5 PASS、TS 单测 69/69 PASS、`examples/webhook-receiver/node/verify.test.mjs` 4/4 PASS。
+  - Linux `-race -count=1`（`b1-verifier`，`golang:1.24-alpine` + `CGO_ENABLED=1`）：`internal/resources`、`internal/edge`（含 5 项 UTM 补跑）、`internal/analyticsapi`、`internal/webhooks`、`internal/auth`、`examples/webhook-receiver/go` 全部 **0 FAIL / 0 SKIP / 0 DATA RACE**；`tests/e2e/full-b-bio-21-themes.mjs` **21/21 PASS**。
+- **未联调边界**：
+  - 隔离 `core-api` 启用了登录 CAPTCHA 安全门禁，未绕过完成控制台 4 页（`/bio`、`/developers`、`/analytics`、`/resources/{id}`）登录后人工点击 E2E，留待 Batch 5 `Q04/Q07/Q09/Q10` 本地测试夹具回归补验。
+  - 真实公网 Webhook 投递、真实 GeoIP/MMDB 数据源及外部电商订单回调尚未联调；`tests/release/` 8 份 bash 沙箱回归留由 PR GitHub Actions Linux CI 全量验证。
+- **下一批恢复入口**：
+  - Batch 2（`C` + `I`）待合入分支：`feat/full-c-clients-compat`（`1b344711714598143d5a628f2b344b8f39d2e3`）、`feat/full-i-passwordless`（`a8cbb0026138b48076f2d9a64c3e191c52288414`）；继续执行 `.venv\Scripts\python.exe qa/scope/check.py --pending`。
+
 ## 2027-01-03 · Batch 0：全量规划基线落库（qa/scope）、Q01 原案与章节映射、入口终点更新及 R 修复前复现
 
 基于 `main`（`b7456b4f2fe2f49a38c77d46bf4eda897c2fb5a8`，分支 `chore/full-scope-baseline-and-q01`），仅落库持续验收基线、审计文档、入口终点更新、发行排除加固与 R 批修复前失败证据（零业务代码、数据库迁移、`go.mod`/`pnpm-lock.yaml` 或历史 Tag 变更）。
