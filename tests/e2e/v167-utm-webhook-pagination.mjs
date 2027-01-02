@@ -325,6 +325,7 @@ async function runUtmFiveFieldsAndTemplates(page, wsA, suffix) {
   assert.equal(fullPostResp.status(), 201, `创建五字段短链预期返回 201，实得 ${fullPostResp.status()}`);
   const fullResource = await fullPostResp.json();
   assert.ok(fullResource?.id, "POST /resources 响应缺少 id 字段");
+  assert.equal(fullResource.slug, fullSlug, "POST /resources 响应 slug 与提交自定义别名不一致");
 
   await page.getByText("审核已通过，短链已生效").waitFor({ timeout: 20_000 });
 
@@ -585,15 +586,23 @@ async function ensureStepUpSession(page, password) {
 
 async function seedHooksTo(page, wid, targetCount, prefix, password) {
   await ensureStepUpSession(page, password);
-  let { items, lastPage } = await listAllCursorItems(page, `/workspaces/${wid}/hooks`, 50);
+  let { items } = await listAllCursorItems(page, `/workspaces/${wid}/hooks`, 50);
+  const existingUrls = new Set(items.map((item) => item.url));
+  let seq = items.length + 1;
   while (items.length < targetCount) {
-    const idx = items.length + 1;
+    let url = `https://hooks.example.test/${prefix}/${seq}`;
+    while (existingUrls.has(url)) {
+      seq += 1;
+      url = `https://hooks.example.test/${prefix}/${seq}`;
+    }
     const res = await browserApi(page, "POST", `/workspaces/${wid}/hooks`, {
-      url: `https://hooks.example.test/${prefix}/${idx}`,
+      url,
       events: ["resource.created"],
     });
-    assert.ok(res.ok, `批量创建 Webhook 失败(${idx}): ${res.status} ${res.text}`);
+    assert.ok(res.ok, `批量创建 Webhook 失败(${seq}): ${res.status} ${res.text}`);
+    existingUrls.add(url);
     items.push(res.json);
+    seq += 1;
   }
   return listAllCursorItems(page, `/workspaces/${wid}/hooks`, 50);
 }
@@ -665,8 +674,8 @@ async function runWebhookPaginationAndStatus(page, wsA, wsB, suffix, password) {
       .waitFor({ timeout: 5_000 });
   }
 
-  // 补齐到 101 条并验证三次分页（50 -> 100 -> 101）
-  await seedHooksTo(page, wsA.id, 101, prefix, password);
+  // 补齐到 101 条并验证三次分页（50 -> 100 -> 101，独立前缀避免 URL 重复）
+  await seedHooksTo(page, wsA.id, 101, `${prefix}-b2`, password);
   await page.goto(`${APP_URL}/w/${wsA.slug}/developers`, { waitUntil: "networkidle" });
   await page.getByText("已加载 50 个（还有更多）").first().waitFor({ timeout: 10_000 });
   await page.getByRole("button", { name: "加载更多回调" }).click();
