@@ -57,7 +57,7 @@ export function AnalyticsPage() {
   return (
     <DashboardShell
       title="数据分析"
-      subtitle={`${currentWs.name} · 访问来源、区域分布与状态统计`}
+      subtitle={`${currentWs.name} · 访问来源、分流分支、区域分布与转化归因`}
     >
       <AnalyticsInsightBoard
         key={wid}

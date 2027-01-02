@@ -426,6 +426,9 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 		dlToken       string
 		dlExp         time.Time
 		shouldWake    bool
+		claimDecision RouteDecision
+		claimEntry    RouteEntry
+		claimWasNew   bool
 	)
 
 	err = tx.WithRetry(r.Context(), s.Pool, 3, func(pgtx pgx.Tx) error {
@@ -440,21 +443,34 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 		var domHost, domState, addrStatus, resKind, resState, resReview string
 		var targetURL *string
 		var routingRaw []byte
+		var wsID uuid.UUID
+		var limitsRaw []byte
+		var smartAllowed bool
 		var activeFrom, expiresAt, consumedAt *time.Time
 		var maxClicks *int64
 		var usedCount, policyVer int64
 		var hasPassword bool
 		qErr := pgtx.QueryRow(r.Context(), `
-			SELECT d.hostname, d.state, a.status, r.kind, r.state, r.review, r.target_url, r.routing,
+			SELECT d.hostname, d.state, a.status, r.workspace_id, pv.limits,
+			       COALESCE((pv.limits->>'smart')::boolean, false) OR EXISTS (
+			           SELECT 1 FROM entitlements ent
+			           WHERE ent.workspace_id = w.id
+			             AND ent.starts_at <= now()
+			             AND (ent.ends_at IS NULL OR ent.ends_at > now())
+			             AND COALESCE((ent.benefits->>'smart')::boolean, false)
+			       ) AS smart_allowed,
+			       r.kind, r.state, r.review, r.target_url, r.routing,
 			       r.active_from, r.expires_at, r.max_clicks, r.used_count, r.consumed_at,
 			       (r.access_hash IS NOT NULL AND r.access_hash <> ''), r.policy_version
 			FROM addresses a
 			JOIN domains d ON d.id = a.domain_id
 			JOIN resources r ON r.id = a.resource_id
 			JOIN workspaces w ON w.id = r.workspace_id
+			JOIN plan_versions pv ON pv.id = w.plan_id
 			WHERE d.id = $1 AND r.id = $2 AND a.slug = $3 AND d.region = $4 AND w.state = 'active'
 		`, domID, resID, claims.Slug, s.Config.Region).Scan(
-			&domHost, &domState, &addrStatus, &resKind, &resState, &resReview, &targetURL, &routingRaw,
+			&domHost, &domState, &addrStatus, &wsID, &limitsRaw, &smartAllowed,
+			&resKind, &resState, &resReview, &targetURL, &routingRaw,
 			&activeFrom, &expiresAt, &maxClicks, &usedCount, &consumedAt, &hasPassword, &policyVer,
 		)
 		if qErr != nil {
@@ -562,15 +578,28 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 			targetURL = &targetVal
 		} else {
 			parsedRouting := parseRoutingConfig(routingRaw)
-			redirectCode = parsedRouting.HTTPStatus
-			if redirectCode != http.StatusTemporaryRedirect {
-				redirectCode = http.StatusFound
-			}
 			if targetURL == nil || strings.TrimSpace(*targetURL) == "" {
 				outcomeStatus, outcomeTitle, outcomeDetail = http.StatusNotFound, "链接不可用", "目标地址暂不可用。"
 				return nil
 			}
-			resolved := mergeUTM(*targetURL, parsedRouting.UTM)
+			claimEntry = RouteEntry{
+				Found:         true,
+				ResourceID:    resID.String(),
+				WorkspaceID:   wsID.String(),
+				DomainID:      domID.String(),
+				Kind:          "url",
+				State:         resState,
+				Review:        resReview,
+				TargetURL:     *targetURL,
+				Routing:       parsedRouting,
+				PolicyVersion: policyVer,
+				RetentionDays: parseRetentionDays(limitsRaw),
+				SmartAllowed:  smartAllowed,
+			}
+			// 统一调用 SelectReviewedRoute；使用基于 claim_key 的确定性桶保证幂等重放选择一致（R05）
+			claimDecision = s.resolveRouteTarget(r, nil, claimEntry, claimKey.String(), false)
+			redirectCode = claimDecision.RedirectCode
+			resolved := claimDecision.TargetURL
 			targetURL = &resolved
 		}
 
@@ -675,6 +704,7 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 			`, resID)
 			shouldWake = true
 		}
+		claimWasNew = true
 		redirectURL = *targetURL
 		return nil
 	})
@@ -691,24 +721,24 @@ func (s *Service) HandleClaim(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if redirectURL != "" {
+		if _, denied := hasPreferenceConsent(r); denied && claimEntry.ResourceID != "" {
+			s.clearStickyBucket(w, claimEntry.ResourceID)
+			s.clearConversionCookie(w)
+		}
 		if dlToken != "" {
 			s.setDownloadCookie(w, resID.String(), dlToken, dlExp)
-		} else {
+		} else if claimWasNew {
 			// 严限次 URL 领取成功后记录一次 click（文件则在 serveFileResource 实际传输后记录）
-			var wsIDStr string
-			var limitsRaw []byte
-			if qErr := s.Pool.QueryRow(r.Context(), `
-				SELECT r.workspace_id, pv.limits
-				FROM resources r JOIN workspaces w ON w.id = r.workspace_id JOIN plan_versions pv ON pv.id = w.plan_id
-				WHERE r.id = $1
-			`, resID).Scan(&wsIDStr, &limitsRaw); qErr == nil {
-				s.emitAnalyticsEvent(r, RouteEntry{
-					ResourceID:    resID.String(),
-					WorkspaceID:   wsIDStr,
-					DomainID:      domID.String(),
-					Kind:          "url",
-					RetentionDays: parseRetentionDays(limitsRaw),
-				}, "click", isPreviewBotUA(r.UserAgent()), 0, "")
+			isBot := isPreviewBotUA(r.UserAgent())
+			s.emitRoutingAnalyticsEvent(r, claimEntry, "click", uint16(redirectCode), "ok_redirect", isBot, 0, claimDecision.Variant, claimDecision.Kind, claimDecision.RuleVersion)
+			if !isBot {
+				s.recordConversionClickIfConsented(r, w, claimEntry, claimDecision, isBot)
+			}
+			// 若首次领取且具备偏好同意，同步写入黏性 Cookie
+			if claimDecision.ConsentGranted && claimDecision.Bucket != nil &&
+				claimEntry.Routing.ABTesting != nil && claimEntry.Routing.ABTesting.Enabled &&
+				claimEntry.Routing.ABTesting.StickyCookie != nil && *claimEntry.Routing.ABTesting.StickyCookie {
+				s.writeStickyBucket(w, claimEntry.ResourceID, claimEntry.PolicyVersion, claimEntry.Routing.RuleVersion, *claimDecision.Bucket)
 			}
 		}
 		setSafeVisitorHeaders(w)

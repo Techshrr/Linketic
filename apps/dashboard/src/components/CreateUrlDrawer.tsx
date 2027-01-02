@@ -34,6 +34,17 @@ import {
   hasAnyUtmField,
   utmFormFromFields,
 } from "../lib/utmAndHooks";
+import {
+  buildSmartRoutingPatch,
+  createEmptySmartRoutingForm,
+  fetchRoutingCapabilities,
+  hasAnySmartRuleInput,
+  moveGeoRule,
+  parsePassthroughKeys,
+  sumAbWeights,
+  validateAbVariants,
+  type SmartRoutingFormState,
+} from "../lib/apiRouting";
 import { buildScopePrefix, useScope } from "../lib/scope";
 import { getResourceStatusMeta, normalizeSlugPreview } from "../lib/resourceStatus";
 import { useAuth } from "../lib/auth";
@@ -77,6 +88,8 @@ export function CreateUrlDrawer({
   const [newUtmName, setNewUtmName] = useState("");
   const [utmSaving, setUtmSaving] = useState(false);
   const [utmNotice, setUtmNotice] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [smartOpen, setSmartOpen] = useState(false);
+  const [smartForm, setSmartForm] = useState<SmartRoutingFormState>(() => createEmptySmartRoutingForm());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -89,6 +102,13 @@ export function CreateUrlDrawer({
     queryFn: ({ signal }) => fetchWorkspaceDomains(workspaceId, signal),
     enabled: open && Boolean(workspaceId),
     staleTime: 60_000,
+  });
+
+  const routingCapsQuery = useQuery({
+    queryKey: [...buildScopePrefix({ ...scope, workspaceId }), "routing-capabilities"],
+    queryFn: ({ signal }) => fetchRoutingCapabilities(workspaceId, signal),
+    enabled: open && Boolean(workspaceId) && smartOpen,
+    staleTime: 30_000,
   });
 
   const utmTemplatesQuery = useInfiniteQuery({
@@ -132,6 +152,8 @@ export function CreateUrlDrawer({
     setUtmContent("");
     setNewUtmName("");
     setUtmNotice(null);
+    setSmartOpen(false);
+    setSmartForm(createEmptySmartRoutingForm());
   }, [workspaceId]);
 
   // 打开抽屉时重置表单状态与新的幂等键；若来自 handoff 则仅预填，绝不自动提交
@@ -149,6 +171,8 @@ export function CreateUrlDrawer({
     setUtmContent("");
     setNewUtmName("");
     setUtmNotice(null);
+    setSmartOpen(false);
+    setSmartForm(createEmptySmartRoutingForm());
     setError(null);
     setFieldErrors({});
     setCreated(null);
@@ -231,6 +255,8 @@ export function CreateUrlDrawer({
     setUtmContent("");
     setNewUtmName("");
     setUtmNotice(null);
+    setSmartOpen(false);
+    setSmartForm(createEmptySmartRoutingForm());
     setError(null);
     setFieldErrors({});
     setCreated(null);
@@ -309,6 +335,21 @@ export function CreateUrlDrawer({
 
     const utmFields = buildCurrentUtmFields();
     const hasUtm = hasAnyUtmField(utmFields);
+    const hasSmart = hasAnySmartRuleInput(smartForm);
+    let routingRulesPayload: Record<string, unknown> | undefined;
+    if (hasUtm || hasSmart) {
+      routingRulesPayload = {};
+      if (hasUtm) routingRulesPayload.utm = utmFields;
+      if (hasSmart) {
+        const built = buildSmartRoutingPatch(smartForm);
+        if (built.error) {
+          setSmartOpen(true);
+          setError(built.error);
+          return;
+        }
+        Object.assign(routingRulesPayload, built.patch);
+      }
+    }
 
     setSubmitting(true);
     try {
@@ -319,7 +360,13 @@ export function CreateUrlDrawer({
           target_url: trimmedUrl,
           ...(slugPreview ? { slug: slugPreview } : {}),
           ...(title.trim() ? { title: title.trim() } : {}),
-          ...(hasUtm ? { routing_rules: { utm: utmFields } } : {}),
+          ...(routingRulesPayload
+            ? {
+                routing_rules: routingRulesPayload as Parameters<
+                  typeof createUrlResource
+                >[1]["routing_rules"],
+              }
+            : {}),
         },
         idempotencyKeyRef.current,
       );
@@ -787,6 +834,327 @@ export function CreateUrlDrawer({
                     存为模板
                   </Button>
                 </div>
+              </div>
+
+              {/* 默认折叠的高级智能分流面板（R01–R04/R07/R09） */}
+              <div className="space-y-3 border-t border-[var(--line)] pt-4">
+                <button
+                  type="button"
+                  aria-expanded={smartOpen}
+                  onClick={() => setSmartOpen((prev) => !prev)}
+                  className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-[var(--fg)]"
+                >
+                  <span>高级智能分流（设备 / 地域 / A/B / 参数透传，可选）</span>
+                  <span className="text-[var(--muted)]">{smartOpen ? "收起" : "展开"}</span>
+                </button>
+
+                {smartOpen ? (
+                  <div className="space-y-4 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface-subtle)] p-3.5">
+                    {routingCapsQuery.isLoading ? (
+                      <p className="text-xs text-[var(--muted)]">正在检查当前空间智能分流权限…</p>
+                    ) : routingCapsQuery.isError ? (
+                      <Alert tone="danger">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>检查智能分流能力失败：{formatApiError(routingCapsQuery.error)}</span>
+                          <Button type="button" size="sm" variant="secondary" onClick={() => void routingCapsQuery.refetch()}>
+                            重试
+                          </Button>
+                        </div>
+                      </Alert>
+                    ) : routingCapsQuery.data && !routingCapsQuery.data.smart_routing_enabled ? (
+                      <Alert tone="warn" title="当前不可启用智能分流">
+                        {routingCapsQuery.data.reason || "当前平台未开启智能分流或套餐不含此权益。保存高级规则将被服务端明确拒绝。"}
+                      </Alert>
+                    ) : null}
+
+                    <label className="flex cursor-pointer items-start gap-2 text-xs text-[var(--fg)]">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 accent-[var(--brand)]"
+                        checked={smartForm.smartEnabled}
+                        onChange={(e) => {
+                          setSmartForm((prev) => ({ ...prev, smartEnabled: e.target.checked }));
+                          idempotencyKeyRef.current = createIdempotencyKey();
+                        }}
+                      />
+                      <span>显式启用智能分流规则（审核通过后按「设备优先，再地域首条，再 A/B 权重，最后默认地址」生效）</span>
+                    </label>
+
+                    <div className="space-y-2">
+                      <div className="text-xs font-medium text-[var(--fg)]">设备分流（仅 HTTPS，未知设备如平板将继续匹配地域）</div>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <Field label="iOS">
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              type="url"
+                              placeholder="https://ios.example.com"
+                              value={smartForm.iosUrl}
+                              onChange={(e) => setSmartForm((prev) => ({ ...prev, iosUrl: e.target.value }))}
+                            />
+                          )}
+                        </Field>
+                        <Field label="Android">
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              type="url"
+                              placeholder="https://android.example.com"
+                              value={smartForm.androidUrl}
+                              onChange={(e) => setSmartForm((prev) => ({ ...prev, androidUrl: e.target.value }))}
+                            />
+                          )}
+                        </Field>
+                        <Field label="桌面端">
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              type="url"
+                              placeholder="https://desktop.example.com"
+                              value={smartForm.desktopUrl}
+                              onChange={(e) => setSmartForm((prev) => ({ ...prev, desktopUrl: e.target.value }))}
+                            />
+                          )}
+                        </Field>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[var(--fg)]">地域分流（严格按顺序只取首条匹配）</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            setSmartForm((prev) => ({
+                              ...prev,
+                              geoRules: [...prev.geoRules, { countriesText: "", regionsText: "", url: "" }],
+                            }))
+                          }
+                        >
+                          添加地域规则
+                        </Button>
+                      </div>
+                      {smartForm.geoRules.map((row, idx) => (
+                        <div key={idx} className="space-y-2 rounded-[var(--radius-control)] border border-[var(--line)] bg-[var(--surface)] p-2.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
+                            <span className="lk-tabular">规则 #{idx + 1}</span>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                disabled={idx === 0}
+                                onClick={() => setSmartForm((prev) => ({ ...prev, geoRules: moveGeoRule(prev.geoRules, idx, -1) }))}
+                              >
+                                上移
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                disabled={idx === smartForm.geoRules.length - 1}
+                                onClick={() => setSmartForm((prev) => ({ ...prev, geoRules: moveGeoRule(prev.geoRules, idx, 1) }))}
+                              >
+                                下移
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setSmartForm((prev) => ({
+                                    ...prev,
+                                    geoRules: prev.geoRules.filter((_, i) => i !== idx),
+                                  }))
+                                }
+                              >
+                                删除
+                              </Button>
+                            </div>
+                          </div>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <TextInput
+                              aria-label={`地域规则 ${idx + 1} 国家代码`}
+                              placeholder="国家代码，如 CN, JP"
+                              value={row.countriesText}
+                              onChange={(e) =>
+                                setSmartForm((prev) => ({
+                                  ...prev,
+                                  geoRules: prev.geoRules.map((g, i) => (i === idx ? { ...g, countriesText: e.target.value } : g)),
+                                }))
+                              }
+                            />
+                            <TextInput
+                              aria-label={`地域规则 ${idx + 1} 地区代码`}
+                              placeholder="可选地区，如 上海, 13"
+                              value={row.regionsText}
+                              onChange={(e) =>
+                                setSmartForm((prev) => ({
+                                  ...prev,
+                                  geoRules: prev.geoRules.map((g, i) => (i === idx ? { ...g, regionsText: e.target.value } : g)),
+                                }))
+                              }
+                            />
+                          </div>
+                          <TextInput
+                            aria-label={`地域规则 ${idx + 1} 目标网址`}
+                            type="url"
+                            placeholder="https://geo.example.com"
+                            value={row.url}
+                            onChange={(e) =>
+                              setSmartForm((prev) => ({
+                                ...prev,
+                                geoRules: prev.geoRules.map((g, i) => (i === idx ? { ...g, url: e.target.value } : g)),
+                              }))
+                            }
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--fg)]">
+                        <input
+                          type="checkbox"
+                          className="h-4 w-4 accent-[var(--brand)]"
+                          checked={smartForm.abEnabled}
+                          onChange={(e) => setSmartForm((prev) => ({ ...prev, abEnabled: e.target.checked }))}
+                        />
+                        <span>开启 A/B 权重分流（2–5 个分支，权重总和必须为 100%）</span>
+                      </label>
+                      {smartForm.abEnabled ? (() => {
+                        const abCheck = validateAbVariants(smartForm.abVariants);
+                        const weightSum = sumAbWeights(smartForm.abVariants);
+                        return (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                              <span className={weightSum === 100 ? "lk-tabular text-[var(--ok)]" : "lk-tabular text-[var(--danger)]"}>
+                                当前权重汇总：{weightSum}%{abCheck.error ? ` · ${abCheck.error}` : " · 校验通过"}
+                              </span>
+                              {smartForm.abVariants.length < 5 ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() =>
+                                    setSmartForm((prev) => ({
+                                      ...prev,
+                                      abVariants: [
+                                        ...prev.abVariants,
+                                        { key: `v${prev.abVariants.length + 1}`, weight: "10", url: "" },
+                                      ],
+                                    }))
+                                  }
+                                >
+                                  新增分支
+                                </Button>
+                              ) : null}
+                            </div>
+                            {smartForm.abVariants.map((v, idx) => (
+                              <div key={idx} className="grid gap-2 sm:grid-cols-[88px_76px_1fr_auto]">
+                                <TextInput
+                                  aria-label={`分支 ${idx + 1} 键`}
+                                  placeholder="键名"
+                                  value={v.key}
+                                  onChange={(e) =>
+                                    setSmartForm((prev) => ({
+                                      ...prev,
+                                      abVariants: prev.abVariants.map((it, i) => (i === idx ? { ...it, key: e.target.value } : it)),
+                                    }))
+                                  }
+                                />
+                                <TextInput
+                                  aria-label={`分支 ${idx + 1} 权重`}
+                                  type="number"
+                                  min="1"
+                                  max="100"
+                                  placeholder="权重"
+                                  value={v.weight}
+                                  onChange={(e) =>
+                                    setSmartForm((prev) => ({
+                                      ...prev,
+                                      abVariants: prev.abVariants.map((it, i) => (i === idx ? { ...it, weight: e.target.value } : it)),
+                                    }))
+                                  }
+                                />
+                                <TextInput
+                                  aria-label={`分支 ${idx + 1} 目标网址`}
+                                  type="url"
+                                  placeholder="https://variant.example.com"
+                                  value={v.url}
+                                  onChange={(e) =>
+                                    setSmartForm((prev) => ({
+                                      ...prev,
+                                      abVariants: prev.abVariants.map((it, i) => (i === idx ? { ...it, url: e.target.value } : it)),
+                                    }))
+                                  }
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={smartForm.abVariants.length <= 2}
+                                  onClick={() =>
+                                    setSmartForm((prev) => ({
+                                      ...prev,
+                                      abVariants: prev.abVariants.filter((_, i) => i !== idx),
+                                    }))
+                                  }
+                                >
+                                  删
+                                </Button>
+                              </div>
+                            ))}
+                            <label className="flex cursor-pointer items-start gap-2 text-[11.5px] text-[var(--muted)]">
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 h-3.5 w-3.5 accent-[var(--brand)]"
+                                checked={smartForm.abStickyCookie}
+                                onChange={(e) => setSmartForm((prev) => ({ ...prev, abStickyCookie: e.target.checked }))}
+                              />
+                              <span>仅在访客授予偏好同意时写入 host-only 黏性 Cookie（撤回偏好或策略版本变更后立即失效）</span>
+                            </label>
+                          </div>
+                        );
+                      })() : null}
+                    </div>
+
+                    {(() => {
+                      const ptCheck = parsePassthroughKeys(smartForm.passthroughKeysText);
+                      return (
+                        <Field
+                          label="参数透传白名单 passthrough_keys（默认不透传）"
+                          error={ptCheck.error ?? undefined}
+                          help="逗号分隔。显式 UTM 模板始终优先，自动拦截 token/password/secret/session/cookie/key/code/auth/sig 等敏感键"
+                        >
+                          {(props) => (
+                            <TextInput
+                              {...props}
+                              placeholder="例如：channel, ref_id"
+                              value={smartForm.passthroughKeysText}
+                              onChange={(e) => setSmartForm((prev) => ({ ...prev, passthroughKeysText: e.target.value }))}
+                            />
+                          )}
+                        </Field>
+                      );
+                    })()}
+
+                    <Field label="转化归因窗口（天，1–365）" help="仅在访客授予偏好同意时签发可归因令牌">
+                      {(props) => (
+                        <TextInput
+                          {...props}
+                          type="number"
+                          min="1"
+                          max="365"
+                          value={smartForm.attributionWindowDays}
+                          onChange={(e) => setSmartForm((prev) => ({ ...prev, attributionWindowDays: e.target.value }))}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                ) : null}
               </div>
             </form>
           )}

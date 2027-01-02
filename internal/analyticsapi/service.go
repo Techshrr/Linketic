@@ -32,9 +32,10 @@ import (
 )
 
 const (
-	minGeoPrivacyCount = 10
-	maxBuckets         = 1000
-	exportTTL          = 24 * time.Hour
+	minGeoPrivacyCount     = 10
+	minRoutingPrivacyCount = 5
+	maxBuckets             = 1000
+	exportTTL              = 24 * time.Hour
 )
 
 // StatsQuery 严格对齐 contracts/schemas/StatsQuery.json。
@@ -165,7 +166,7 @@ func (s *Service) parseAndValidateQuery(raw StatsQuery, daysLimit *int) (fromT, 
 	validGroups := map[string]bool{
 		"timeseries": true, "country": true, "city": true, "device": true,
 		"os": true, "browser": true, "referer": true, "utm_source": true,
-		"ab_variant": true, "resource": true,
+		"ab_variant": true, "route_kind": true, "route_branch": true, "resource": true,
 	}
 	if !validGroups[raw.GroupBy] {
 		return fromT, toT, "", nil, nil, false, errors.New("不支持的分组维度 group_by")
@@ -231,6 +232,10 @@ func buildSummarySQL(wid uuid.UUID, fromT, toT time.Time, groupBy, interval stri
 		keyExpr = "if(utm_source = '', '无', utm_source)"
 	case "ab_variant":
 		keyExpr = "if(variant = '', '默认', variant)"
+	case "route_kind":
+		keyExpr = "if(route_kind = '', 'default', route_kind)"
+	case "route_branch":
+		keyExpr = "concat(if(route_kind = '', 'default', route_kind), if(variant = '', '', concat(':', variant)))"
 	case "resource":
 		keyExpr = "toString(resource_id)"
 	default:
@@ -380,23 +385,41 @@ func (s *Service) queryClickHouse(ctx context.Context, sqlQuery string) ([]Bucke
 
 // applyGeoPrivacyThreshold 对 country/city 维度将低于 10 个事件的桶合并为「其他」（docs/13-analytics.md）。
 func applyGeoPrivacyThreshold(groupBy string, buckets []Bucket) []Bucket {
-	if groupBy != "country" && groupBy != "city" {
-		return buckets
+	out, _ := applyPrivacyThreshold(groupBy, buckets)
+	return out
+}
+
+// applyPrivacyThreshold 统一隐私合并口径：
+//   - country/city: 低于 10 个事件合并至「其他」
+//   - route_kind/route_branch/ab_variant: 低于 5 个事件合并至「其他」（R08）
+func applyPrivacyThreshold(groupBy string, buckets []Bucket) ([]Bucket, bool) {
+	threshold := 0
+	switch groupBy {
+	case "country", "city":
+		threshold = minGeoPrivacyCount
+	case "route_kind", "route_branch", "ab_variant":
+		threshold = minRoutingPrivacyCount
+	default:
+		return buckets, false
 	}
 	kept := make([]Bucket, 0, len(buckets))
 	var other Bucket
 	other.Key = "其他"
 	hasOther := false
+	merged := false
 
 	for _, b := range buckets {
 		total := b.Clicks + b.Views + b.Downloads
-		if b.Key == "其他" || total < minGeoPrivacyCount {
+		if b.Key == "其他" || total < int64(threshold) {
 			other.Clicks += b.Clicks
 			other.Views += b.Views
 			other.Downloads += b.Downloads
 			other.DailyUVSum += b.DailyUVSum
 			other.Bytes += b.Bytes
 			hasOther = true
+			if b.Key != "其他" && total > 0 {
+				merged = true
+			}
 			continue
 		}
 		kept = append(kept, b)
@@ -412,7 +435,7 @@ func applyGeoPrivacyThreshold(groupBy string, buckets []Bucket) []Bucket {
 		}
 		return kept[i].Key < kept[j].Key
 	})
-	return kept
+	return kept, merged
 }
 
 // HandleSummary 处理 POST /api/v1/workspaces/{wid}/analytics/summary。
@@ -451,11 +474,12 @@ func (s *Service) HandleSummary(w http.ResponseWriter, r *http.Request) {
 			"统计数据暂不可用", "分析服务暂时延迟或不可达，不影响正常短链访问，请稍后重试。", nil)
 		return
 	}
-	buckets = applyGeoPrivacyThreshold(input.GroupBy, buckets)
+	buckets, lowSampleMerged := applyPrivacyThreshold(input.GroupBy, buckets)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"buckets":     buckets,
-		"as_of":       time.Now().UTC().Format(time.RFC3339),
-		"next_cursor": nil,
+		"buckets":           buckets,
+		"low_sample_merged": lowSampleMerged,
+		"as_of":             time.Now().UTC().Format(time.RFC3339),
+		"next_cursor":       nil,
 	})
 }
 
@@ -502,7 +526,7 @@ func (s *Service) HandleExport(w http.ResponseWriter, r *http.Request) {
 			"统计数据暂不可用", "分析服务暂时延迟，无法生成导出文件，请稍后重试。", nil)
 		return
 	}
-	buckets = applyGeoPrivacyThreshold(input.GroupBy, buckets)
+	buckets, _ = applyPrivacyThreshold(input.GroupBy, buckets)
 
 	if err := os.MkdirAll(s.ExportDir, 0o700); err != nil {
 		httpapi.WriteInternal(w, r)
